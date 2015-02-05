@@ -5624,6 +5624,9 @@ static inline int get_bpd(const char *name)
 #define DIG_MAJOR			1
 #define ANA_MINOR			2
 #define ANA_MAJOR			3
+#define CCMP_CFG			0xFA
+#define CCMP_CFG_MASK			0xFF
+#define CCMP_CFG_DIS_ALL_TEMP		0x20
 #define CHGR_CFG1			0xFB
 #define RECHG_THRESHOLD_SRC_BIT		BIT(1)
 #define TERM_I_SRC_BIT			BIT(2)
@@ -6370,6 +6373,14 @@ static int smbchg_hw_init(struct smbchg_chip *chip)
 
 	if (rc < 0) {
 		dev_err(chip->dev, "Couldn't set chgr_cfg2 rc=%d\n", rc);
+		return rc;
+	}
+
+	/* MMI: temperature zones are handled in software */
+	rc = smbchg_sec_masked_write(chip, chip->chgr_base + CCMP_CFG,
+				     CCMP_CFG_MASK, CCMP_CFG_DIS_ALL_TEMP);
+	if (rc < 0) {
+		dev_err(chip->dev, "Couldn't set ccmp_cfg rc=%d\n", rc);
 		return rc;
 	}
 
