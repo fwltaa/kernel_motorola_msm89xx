@@ -3949,6 +3949,8 @@ static int smbchg_restricted_charging(struct smbchg_chip *chip, bool enable)
 	return rc;
 }
 
+static void smbchg_set_temp_chgpath(struct smbchg_chip *chip, int prev_temp);
+
 static void handle_usb_removal(struct smbchg_chip *chip)
 {
 	int rc;
@@ -3987,7 +3989,20 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 		HVDCP_SHORT_DEGLITCH_VOTER, false, 0);
 	if (!chip->hvdcp_not_supported)
 		restore_from_hvdcp_detection(chip);
+
+	/* MMI: the next insertion starts the step charging over */
+	chip->stepchg_state = STEP_NONE;
+	chip->stepchg_state_holdoff = 0;
+	chip->aicl_wait_retries = 0;
+	if (chip->stepchg_armed)
+		chip->vfloat_mv = chip->stepchg_max_voltage_mv;
+	vote(chip->fcc_votable, MMI_STEP_FCC_VOTER, false, 0);
+	vote(chip->usb_icl_votable, HVDCP_ICL_VOTER, false, 0);
+	smbchg_set_temp_chgpath(chip, chip->temp_state);
+	smbchg_stay_awake(chip, PM_HEARTBEAT);
 	smbchg_relax(chip, PM_CHARGER);
+	cancel_delayed_work(&chip->heartbeat_work);
+	schedule_delayed_work(&chip->heartbeat_work, msecs_to_jiffies(0));
 }
 
 static bool is_usbin_uv_high(struct smbchg_chip *chip)
