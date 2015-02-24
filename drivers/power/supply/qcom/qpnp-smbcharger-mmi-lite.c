@@ -381,6 +381,7 @@ enum print_reason {
 enum wake_reason {
 	PM_REASON_VFLOAT_ADJUST = BIT(1),
 	PM_ESR_PULSE = BIT(2),
+	PM_CHARGER = BIT(3),
 	PM_DETECT_HVDCP = BIT(4),
 	PM_HEARTBEAT = BIT(5),
 };
@@ -3986,6 +3987,7 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 		HVDCP_SHORT_DEGLITCH_VOTER, false, 0);
 	if (!chip->hvdcp_not_supported)
 		restore_from_hvdcp_detection(chip);
+	smbchg_relax(chip, PM_CHARGER);
 }
 
 static bool is_usbin_uv_high(struct smbchg_chip *chip)
@@ -4008,6 +4010,8 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 	char *usb_type_name = "null";
 
 	pr_smb(PR_STATUS, "triggered\n");
+	smbchg_stay_awake(chip, PM_CHARGER);
+
 	/* usb inserted */
 	read_usb_type(chip, &usb_type_name, &usb_supply_type);
 	pr_smb(PR_STATUS,
@@ -8144,7 +8148,18 @@ static int smbchg_remove(struct platform_device *pdev)
 	return 0;
 }
 
+static int smbchg_suspend(struct device *dev)
+{
+	struct smbchg_chip *chip = dev_get_drvdata(dev);
+
+	if (chip->wake_reasons)
+		return -EAGAIN;
+
+	return 0;
+}
+
 static const struct dev_pm_ops smbchg_pm_ops = {
+	.suspend	= smbchg_suspend,
 };
 
 MODULE_DEVICE_TABLE(spmi, smbchg_id);
