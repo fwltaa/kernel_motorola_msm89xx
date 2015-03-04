@@ -2663,7 +2663,7 @@ static int smbchg_safety_timer_enable(struct smbchg_chip *chip, bool enable)
 	int rc;
 	u8 reg;
 
-	if (enable == chip->safety_timer_en)
+	if (!chip->safety_timer_en)
 		return 0;
 
 	if (enable)
@@ -6507,7 +6507,11 @@ static int smbchg_hw_init(struct smbchg_chip *chip)
 				rc);
 			return rc;
 		}
-		chip->safety_timer_en = true;
+
+		if (chip->safety_time == 0 && chip->prechg_safety_time == 0)
+			chip->safety_timer_en = false;
+		else
+			chip->safety_timer_en = true;
 	} else {
 		rc = smbchg_read(chip, &reg, chip->chgr_base + SFT_CFG, 1);
 		if (rc < 0)
