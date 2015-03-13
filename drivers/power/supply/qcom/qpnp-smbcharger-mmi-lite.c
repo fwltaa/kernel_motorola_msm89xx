@@ -306,6 +306,7 @@ struct smbchg_chip {
 	struct work_struct		usb_set_online_work;
 	struct delayed_work		vfloat_adjust_work;
 	struct delayed_work		hvdcp_det_work;
+	struct delayed_work		usb_insertion_work;
 	struct delayed_work		heartbeat_work;
 	spinlock_t			sec_access_lock;
 	struct mutex			therm_lvl_lock;
@@ -3958,6 +3959,7 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	/* MMI: removal clears one-shot APSD/HVDCP retry state */
 	chip->apsd_rerun_cnt = 0;
 	chip->apsd_rerun_at_boot = false;
+	cancel_delayed_work(&chip->usb_insertion_work);
 	/* Clear the OV detected status set before */
 	if (chip->usb_ov_det)
 		chip->usb_ov_det = false;
@@ -4004,6 +4006,7 @@ static bool is_usbin_uv_high(struct smbchg_chip *chip)
 }
 
 #define HVDCP_NOTIFY_MS		2500
+#define SDP_REDETECT_MS		5000
 static void handle_usb_insertion(struct smbchg_chip *chip)
 {
 	enum power_supply_type usb_supply_type;
@@ -4018,9 +4021,6 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 		"inserted type = %d (%s)", usb_supply_type, usb_type_name);
 
 	smbchg_aicl_deglitch_wa_check(chip);
-	/* MMI: a fresh insertion restarts one-shot APSD/HVDCP retries */
-	chip->apsd_rerun_cnt = 0;
-	chip->apsd_rerun_at_boot = false;
 	smbchg_change_usb_supply_type(chip, usb_supply_type);
 
 	/* Only notify USB if it's not a charger */
@@ -4052,6 +4052,16 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 		smbchg_stay_awake(chip, PM_DETECT_HVDCP);
 		schedule_delayed_work(&chip->hvdcp_det_work,
 					msecs_to_jiffies(HVDCP_NOTIFY_MS));
+	}
+
+	/* A charger plugged in slowly reads as SDP: detect it again later */
+	if (usb_supply_type == POWER_SUPPLY_TYPE_USB &&
+	    !chip->apsd_rerun_cnt && !chip->factory_mode) {
+		chip->apsd_rerun_cnt++;
+		schedule_delayed_work(&chip->usb_insertion_work,
+				      msecs_to_jiffies(SDP_REDETECT_MS));
+	} else {
+		chip->apsd_rerun_cnt = 0;
 	}
 
 	/* MMI: re-evaluate temp/step policy on every insertion */
@@ -7513,6 +7523,45 @@ static int smbchg_check_chg_version(struct smbchg_chip *chip)
 	return 0;
 }
 
+#define SDP_ENUMERATED_MA	500
+static void smbchg_usb_insertion_work(struct work_struct *work)
+{
+	struct smbchg_chip *chip = container_of(work, struct smbchg_chip,
+						usb_insertion_work.work);
+	enum power_supply_type type;
+	char *type_name;
+
+	mutex_lock(&chip->usb_status_lock);
+
+	/* a host that enumerated the device raised the limit: leave it */
+	if (!chip->usb_present || !is_usb_present(chip) ||
+	    chip->usb_supply_type != POWER_SUPPLY_TYPE_USB ||
+	    get_client_vote(chip->usb_icl_votable, PSY_ICL_VOTER) >=
+							SDP_ENUMERATED_MA)
+		goto unlock;
+
+	/* release D+/D- from the gadget for the detection */
+	extcon_set_state_sync(chip->extcon, EXTCON_USB, false);
+	if (rerun_apsd(chip))
+		pr_err("APSD rerun failed\n");
+
+	/* the interrupts are ignored during the rerun: apply the result */
+	if (!is_usb_present(chip)) {
+		chip->usb_present = false;
+		handle_usb_removal(chip);
+		goto unlock;
+	}
+
+	read_usb_type(chip, &type_name, &type);
+	if (type == POWER_SUPPLY_TYPE_USB)
+		extcon_set_state_sync(chip->extcon, EXTCON_USB, true);
+	else
+		handle_usb_insertion(chip);
+
+unlock:
+	mutex_unlock(&chip->usb_status_lock);
+}
+
 static void rerun_hvdcp_det_if_necessary(struct smbchg_chip *chip)
 {
 	enum power_supply_type usb_supply_type;
@@ -7876,6 +7925,7 @@ static int smbchg_probe(struct platform_device *pdev)
 	INIT_WORK(&chip->usb_set_online_work, smbchg_usb_update_online_work);
 	INIT_DELAYED_WORK(&chip->vfloat_adjust_work, smbchg_vfloat_adjust_work);
 	INIT_DELAYED_WORK(&chip->hvdcp_det_work, smbchg_hvdcp_det_work);
+	INIT_DELAYED_WORK(&chip->usb_insertion_work, smbchg_usb_insertion_work);
 	INIT_DELAYED_WORK(&chip->heartbeat_work,
 			  smbchg_heartbeat_work);
 	init_completion(&chip->src_det_lowered);
@@ -8128,6 +8178,7 @@ static int smbchg_remove(struct platform_device *pdev)
 	struct smbchg_chip *chip = dev_get_drvdata(&pdev->dev);
 
 	unregister_reboot_notifier(&chip->reboot_nb);
+	cancel_delayed_work_sync(&chip->usb_insertion_work);
 	cancel_delayed_work_sync(&chip->heartbeat_work);
 	device_remove_file(chip->dev, &dev_attr_force_demo_mode);
 	device_remove_file(chip->dev, &dev_attr_factory_image_mode);
