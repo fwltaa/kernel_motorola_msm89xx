@@ -4429,22 +4429,18 @@ out:
 	return rc;
 }
 
+#define DEFAULT_CHARGE_COUNT	0
 static int smbchg_get_prop_batt_charge_counter(struct smbchg_chip *chip)
 {
-	int rc;
-	union power_supply_propval val;
+	int uah, rc;
 
-	if (!chip->bms_psy)
-		return -EINVAL;
-
-	rc = power_supply_get_property(chip->bms_psy,
-				POWER_SUPPLY_PROP_CHARGE_COUNTER, &val);
-	if (rc < 0) {
-		pr_smb(PR_STATUS, "Couldn't get charge count rc = %d\n", rc);
-		return rc;
+	rc = get_property_from_fg(chip, POWER_SUPPLY_PROP_CHARGE_NOW_RAW,
+				  &uah);
+	if (rc) {
+		pr_smb(PR_STATUS, "Couldn't get charge now raw rc = %d\n", rc);
+		uah = DEFAULT_CHARGE_COUNT;
 	}
-
-	return val.intval;
+	return uah;
 }
 
 static int smbchg_get_prop_batt_current_max(struct smbchg_chip *chip)
