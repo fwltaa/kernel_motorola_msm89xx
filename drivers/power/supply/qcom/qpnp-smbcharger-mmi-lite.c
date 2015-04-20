@@ -5991,6 +5991,26 @@ static bool smbchg_check_and_kick_aicl(struct smbchg_chip *chip)
 		return false;
 }
 
+/* recover from an insertion or removal interrupt that was missed */
+static void smbchg_sync_accy_property_status(struct smbchg_chip *chip)
+{
+	bool usb_present, src_det;
+
+	/* a detection is pending or running: the state is not settled */
+	if (chip->apsd_rerun_cnt || mutex_is_locked(&chip->apsd_lock))
+		return;
+
+	usb_present = is_usb_present(chip);
+	src_det = is_src_detect_high(chip);
+
+	if (src_det && !chip->usb_present && usb_present) {
+		smbchg_request_dpdm(chip, true);
+		update_usb_status(chip, true, false);
+	} else if (!src_det && chip->usb_present && !usb_present) {
+		update_usb_status(chip, false, false);
+	}
+}
+
 static void smbchg_heartbeat_work(struct work_struct *work)
 {
 	struct smbchg_chip *chip = container_of(work,
@@ -6018,6 +6038,7 @@ static void smbchg_heartbeat_work(struct work_struct *work)
 	batt_temp = get_prop_batt_temp(chip) / 10;
 	pr_smb(PR_STATUS, "batt=%d mV, %d mA, %d C\n",
 		batt_mv, batt_ma, batt_temp);
+	smbchg_sync_accy_property_status(chip);
 
 	if ((chip->enable_charging_limit) && (chip->is_factory_image))
 		update_charging_limit_modes(chip, batt_soc);
