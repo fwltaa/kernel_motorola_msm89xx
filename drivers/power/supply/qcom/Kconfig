@@ -152,4 +152,10 @@ config QPNP_TYPEC
 	  USB power-delivery. The driver adds support to report these type-C
 	  parameters via the power-supply framework.
 
+config MSM_BCL_CTL
+	bool "BCL framework"
+	help
+	  Framework for the battery current and voltage monitors used to
+	  limit the load on the battery.
+
 endif

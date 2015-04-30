@@ -19,3 +19,4 @@ obj-$(CONFIG_QPNP_TYPEC)		+= qpnp-typec.o
 qcom-smb1390-charger-y += smb1390-charger-psy.o pmic-voter.o
 obj-$(CONFIG_QTI_QBG)	+= qti-qbg-main.o
 qti-qbg-main-y	+= qti-qbg.o qbg-sdam.o qbg-battery-profile.o battery-profile-loader.o
+obj-$(CONFIG_MSM_BCL_CTL)		+= msm_bcl.o

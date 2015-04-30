@@ -14,6 +14,10 @@
 #ifndef __MSM_BCL_H
 #define __MSM_BCL_H
 
+#include <linux/device.h>
+#include <linux/kobject.h>
+#include <linux/sysfs.h>
+
 #define BCL_NAME_MAX_LEN 20
 
 enum bcl_trip_type {
