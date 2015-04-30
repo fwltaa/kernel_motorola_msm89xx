@@ -20,3 +20,4 @@ obj-$(CONFIG_QPNP_VM_BMS)		+= qpnp-vm-bms.o batterydata-lib.o batterydata-interf
 obj-$(CONFIG_QPNP_LINEAR_CHARGER)	+= qpnp-linear-charger.o
 obj-$(CONFIG_PMIC_VOTER)	+= pmic-voter.o
 obj-$(CONFIG_MSM_BCL_CTL)		+= msm_bcl.o
+obj-$(CONFIG_MSM_BCL_PMI8950_CTL)	+= msm_bcl_peripheral.o
