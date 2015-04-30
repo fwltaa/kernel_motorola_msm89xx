@@ -158,4 +158,11 @@ config MSM_BCL_CTL
 	  Framework for the battery current and voltage monitors used to
 	  limit the load on the battery.
 
+config MSM_BCL_PMI8950_CTL
+	bool "BCL monitor of the PMI8950"
+	depends on MSM_BCL_CTL && MFD_SPMI_PMIC
+	help
+	  Watch the battery current and voltage with the BCL peripheral of
+	  the PMI8950.
+
 endif
