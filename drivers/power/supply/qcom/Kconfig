@@ -165,4 +165,11 @@ config MSM_BCL_PMI8950_CTL
 	  Watch the battery current and voltage with the BCL peripheral of
 	  the PMI8950.
 
+config BATTERY_BCL
+	bool "Battery current limit driver"
+	depends on MSM_BCL_CTL && CPU_FREQ && HOTPLUG_CPU
+	help
+	  Lower the CPU frequency and take CPUs offline when the battery is
+	  low or heavily loaded, to avoid sudden shutdowns.
+
 endif

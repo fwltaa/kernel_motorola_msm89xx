@@ -21,3 +21,4 @@ obj-$(CONFIG_QTI_QBG)	+= qti-qbg-main.o
 qti-qbg-main-y	+= qti-qbg.o qbg-sdam.o qbg-battery-profile.o battery-profile-loader.o
 obj-$(CONFIG_MSM_BCL_CTL)		+= msm_bcl.o
 obj-$(CONFIG_MSM_BCL_PMI8950_CTL)	+= msm_bcl_peripheral.o
+obj-$(CONFIG_BATTERY_BCL)		+= battery_current_limit.o
