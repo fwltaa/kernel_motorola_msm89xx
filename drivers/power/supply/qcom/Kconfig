@@ -209,4 +209,10 @@ config PMIC_VOTER
 	  Say Y to include the support of pmic-voter driver based on power
 	  supply framework.
 
+config MSM_BCL_CTL
+	bool "BCL framework"
+	help
+	  Framework for the battery current and voltage monitors used to
+	  limit the load on the battery.
+
 endmenu

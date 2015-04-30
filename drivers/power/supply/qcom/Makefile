@@ -19,3 +19,4 @@ obj-$(CONFIG_QPNP_SMBLITE)		+= step-chg-jeita.o battery.o qpnp-smblite.o smblite
 obj-$(CONFIG_QPNP_VM_BMS)		+= qpnp-vm-bms.o batterydata-lib.o batterydata-interface.o
 obj-$(CONFIG_QPNP_LINEAR_CHARGER)	+= qpnp-linear-charger.o
 obj-$(CONFIG_PMIC_VOTER)	+= pmic-voter.o
+obj-$(CONFIG_MSM_BCL_CTL)		+= msm_bcl.o
