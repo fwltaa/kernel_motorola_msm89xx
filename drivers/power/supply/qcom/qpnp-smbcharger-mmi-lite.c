@@ -307,6 +307,7 @@ struct smbchg_chip {
 	struct delayed_work		hvdcp_det_work;
 	struct delayed_work		usb_insertion_work;
 	struct delayed_work		apsd_resync_work;
+	bool				chgpath_pending;
 	struct mutex			apsd_lock;
 	int				apsd_resync_retries;
 	struct delayed_work		heartbeat_work;
@@ -5563,6 +5564,12 @@ static int determine_initial_status(struct smbchg_chip *chip)
 		handle_usb_removal(chip);
 	}
 
+	/* the heartbeat enables it after checking temperature and step */
+	if (!chip->factory_mode) {
+		smbchg_charging_en(chip, 0);
+		chip->chgpath_pending = true;
+	}
+
 	return 0;
 }
 
@@ -6213,7 +6220,9 @@ static void smbchg_heartbeat_work(struct work_struct *work)
 				chip->temp_state, prev_batt_health);
 	if ((prev_batt_health != chip->temp_state) ||
 	    (prev_ext_lvl != chip->ext_high_temp) ||
-	    (prev_step != chip->stepchg_state)) {
+	    (prev_step != chip->stepchg_state) ||
+	    chip->chgpath_pending) {
+		chip->chgpath_pending = false;
 		smbchg_set_temp_chgpath(chip, prev_batt_health);
 
 		rc = vote(chip->fcc_votable, MMI_TEMP_FCC_VOTER, true,
@@ -8173,10 +8182,10 @@ static int smbchg_probe(struct platform_device *pdev)
 		goto remove_sysfs;
 	}
 
-	/* MMI: run the temp/step policy shortly after boot */
+	/* MMI: charging stays off until the temp/step policy has run */
 	smbchg_stay_awake(chip, PM_HEARTBEAT);
-	schedule_delayed_work(&chip->heartbeat_work,
-			      msecs_to_jiffies(2000));
+	cancel_delayed_work(&chip->heartbeat_work);
+	schedule_delayed_work(&chip->heartbeat_work, msecs_to_jiffies(0));
 
 	chip->reboot_nb.notifier_call = smbchg_reboot;
 	chip->reboot_nb.priority = 1;
