@@ -14,6 +14,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
 #include <linux/log2.h>
@@ -118,6 +119,7 @@ struct vadc_priv {
 	struct iio_chan_spec	 *iio_chans;
 	bool			 are_ref_measured;
 	bool			 poll_eoc;
+	bool			 chg_temp_force_tlim;
 	struct completion	 complete;
 	struct vadc_linear_graph graph[2];
 	struct mutex		 lock;
@@ -441,6 +443,39 @@ static int vadc_avg_samples_from_dt(u32 value)
 	return __ffs64(value);
 }
 
+/*
+ * The charger circuitry has to be enabled for a conversion of CHG_TEMP to
+ * return a valid temperature.
+ */
+static int vadc_convert_channel(struct vadc_priv *vadc,
+				struct vadc_channel_prop *prop, u16 *data)
+{
+	union power_supply_propval val = { .intval = 1 };
+	struct power_supply *psy = NULL;
+	int ret;
+
+	if (vadc->chg_temp_force_tlim &&
+	    prop->channel == VADC_CHG_TEMP_LEGACY)
+		psy = power_supply_get_by_name("battery");
+
+	if (psy && power_supply_set_property(psy,
+				POWER_SUPPLY_PROP_FORCE_TLIM, &val))
+		dev_err(vadc->dev, "couldn't enable the charger circuitry\n");
+
+	ret = vadc_do_conversion(vadc, prop, data);
+
+	if (psy) {
+		val.intval = 0;
+		if (power_supply_set_property(psy,
+				POWER_SUPPLY_PROP_FORCE_TLIM, &val))
+			dev_err(vadc->dev,
+				"couldn't disable the charger circuitry\n");
+		power_supply_put(psy);
+	}
+
+	return ret;
+}
+
 static int vadc_read_raw(struct iio_dev *indio_dev,
 			 struct iio_chan_spec const *chan, int *val, int *val2,
 			 long mask)
@@ -453,7 +488,7 @@ static int vadc_read_raw(struct iio_dev *indio_dev,
 	switch (mask) {
 	case IIO_CHAN_INFO_PROCESSED:
 		prop = &vadc->chan_props[chan->address];
-		ret = vadc_do_conversion(vadc, prop, &adc_code);
+		ret = vadc_convert_channel(vadc, prop, &adc_code);
 		if (ret)
 			break;
 
@@ -468,7 +503,7 @@ static int vadc_read_raw(struct iio_dev *indio_dev,
 		return IIO_VAL_INT;
 	case IIO_CHAN_INFO_RAW:
 		prop = &vadc->chan_props[chan->address];
-		ret = vadc_do_conversion(vadc, prop, &adc_code);
+		ret = vadc_convert_channel(vadc, prop, &adc_code);
 		if (ret)
 			break;
 
@@ -872,6 +907,8 @@ static int vadc_probe(struct platform_device *pdev)
 	vadc = iio_priv(indio_dev);
 	vadc->regmap = regmap;
 	vadc->dev = dev;
+	vadc->chg_temp_force_tlim = of_property_read_bool(node,
+						"qcom,chg-temp-force-tlim");
 	vadc->base = reg;
 	vadc->are_ref_measured = false;
 	init_completion(&vadc->complete);
