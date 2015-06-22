@@ -143,6 +143,7 @@ struct smbchg_chip {
 	bool				soft_vfloat_comp_disabled;
 	bool				chg_enabled;
 	bool				charge_unknown_battery;
+	bool				hvdcp_det_done;
 	bool				chg_inhibit_en;
 	bool				chg_inhibit_source_fg;
 	bool				low_volt_dcin;
@@ -3851,6 +3852,8 @@ static void smbchg_hvdcp_det_work(struct work_struct *work)
 				hvdcp_det_work.work);
 	int rc;
 
+	chip->hvdcp_det_done = true;
+
 	if (is_hvdcp_present(chip)) {
 		if (chip->wa_flags & SMBCHG_HVDCP_9V_EN_WA) {
 			/* force HVDCP 2.0 */
@@ -3963,6 +3966,7 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	/* MMI: removal clears one-shot APSD/HVDCP retry state */
 	chip->apsd_rerun_cnt = 0;
 	chip->apsd_rerun_at_boot = false;
+	chip->hvdcp_det_done = false;
 	cancel_delayed_work(&chip->usb_insertion_work);
 	cancel_delayed_work(&chip->sdp_fallback_work);
 	chip->sdp_host_seen = false;
@@ -4608,7 +4612,8 @@ static int smbchg_get_charge_rate(struct smbchg_chip *chip)
 	if (smbchg_hvdcp_det_check(chip))
 		return POWER_SUPPLY_CHARGE_RATE_TURBO;
 
-	if (!chip->vbat_above_headroom && chip->aicl_complete &&
+	if (!chip->vbat_above_headroom && chip->hvdcp_det_done &&
+	    chip->aicl_complete &&
 	    smbchg_get_aicl_level_ma(chip) < WEAK_CHRG_THRSH)
 		return POWER_SUPPLY_CHARGE_RATE_WEAK;
 
