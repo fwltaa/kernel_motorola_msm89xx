@@ -547,6 +547,7 @@ struct fg_chip {
 	bool			use_vbat_low_empty_soc;
 	bool			fg_shutdown;
 	bool			nom_cap_unbound;
+	bool			shutdown_in_process;
 	struct notifier_block	fg_reboot;
 	bool			use_soft_jeita_irq;
 	bool			allow_false_negative_isense;
@@ -965,10 +966,11 @@ wait:
 
 static int fg_release_access(struct fg_chip *chip)
 {
-	int rc;
+	int rc = 0;
 
-	rc = fg_masked_write(chip, MEM_INTF_CFG(chip),
-			RIF_MEM_ACCESS_REQ, 0, 1);
+	if (!chip->shutdown_in_process)
+		rc = fg_masked_write(chip, MEM_INTF_CFG(chip),
+				     RIF_MEM_ACCESS_REQ, 0, 1);
 	fg_relax(&chip->memif_wakeup_source);
 	reinit_completion(&chip->sram_access_granted);
 
@@ -8799,6 +8801,7 @@ static int fg_reboot_handler(struct notifier_block *nb,
 
 	switch (event) {
 	case SYS_POWER_OFF:
+		chip->shutdown_in_process = true;
 		dev_warn(chip->dev, "Assert SRAM to Stop RBIAS!\n");
 		rc = fg_masked_write(chip, MEM_INTF_CFG(chip),
 				     RIF_MEM_ACCESS_REQ,
