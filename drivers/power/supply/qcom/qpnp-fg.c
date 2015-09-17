@@ -2233,6 +2233,9 @@ static bool fg_is_batt_empty(struct fg_chip *chip)
 		return vbatt_low_sts;
 	}
 
+	if (get_prop_capacity_raw(chip) <= 2)
+		return true;
+
 	rc = fg_read(chip, &fg_soc_sts, INT_RT_STS(chip->soc_base), 1);
 	if (rc) {
 		pr_err("spmi read failed: addr=%03X, rc=%d\n",
