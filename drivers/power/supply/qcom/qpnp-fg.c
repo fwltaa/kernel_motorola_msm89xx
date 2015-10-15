@@ -8744,7 +8744,7 @@ static int fg_reboot_handler(struct notifier_block *nb,
 	if (!chip)
 		return NOTIFY_DONE;
 
-	if (get_prop_capacity(chip) <= 5) {
+	if (get_prop_capacity_raw(chip) <= 5) {
 		dev_warn(chip->dev, "FG Reboot: SOC Low Skip SRAM Hold!\n");
 		return NOTIFY_DONE;
 	}
