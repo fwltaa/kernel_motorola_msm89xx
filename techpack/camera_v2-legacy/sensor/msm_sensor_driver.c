@@ -976,6 +976,12 @@ CSID_TG:
 		goto free_camera_info;
 	}
 
+	/*
+	 * Set before power up: the probe reads slave_addr2 from it when the
+	 * primary address does not answer.
+	 */
+	s_ctrl->sensordata->cam_slave_info = slave_info;
+
 	/* Power up and probe sensor */
 	rc = s_ctrl->func_tbl->sensor_power_up(s_ctrl);
 	if (rc < 0) {
@@ -1036,9 +1042,6 @@ CSID_TG:
 		sensor_info->sensor_mount_angle / 90) << 8);
 
 	s_ctrl->msm_sd.sd.entity.flags = mount_pos | MEDIA_ENT_FL_DEFAULT;
-
-	/*Save sensor info*/
-	s_ctrl->sensordata->cam_slave_info = slave_info;
 
 	msm_sensor_fill_sensor_info(s_ctrl, probed_info, entity_name);
 
