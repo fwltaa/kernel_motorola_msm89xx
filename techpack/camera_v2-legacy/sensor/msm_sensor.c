@@ -242,6 +242,7 @@ int legacy_msm_sensor_match_id(struct msm_sensor_ctrl_t *s_ctrl)
 	int rc = 0;
 	uint16_t chipid = 0;
 	uint16_t modelid = 0;
+	uint16_t chipid_mask = 0;
 	struct msm_camera_i2c_client *sensor_i2c_client;
 	struct msm_camera_slave_info *slave_info;
 	const char *sensor_name;
@@ -272,7 +273,10 @@ int legacy_msm_sensor_match_id(struct msm_sensor_ctrl_t *s_ctrl)
 
 	pr_debug("%s: read id: 0x%x expected id 0x%x:\n",
 			__func__, chipid, slave_info->sensor_id);
-	if (msm_sensor_id_by_mask(s_ctrl, chipid) != slave_info->sensor_id) {
+	chipid_mask = msm_sensor_id_by_mask(s_ctrl, chipid);
+	if (chipid_mask != slave_info->sensor_id &&
+		(!slave_info->sensor_id2 ||
+		chipid_mask != slave_info->sensor_id2)) {
 		pr_err("%s chip id %x does not match %x\n",
 				__func__, chipid, slave_info->sensor_id);
 		return -ENODEV;
