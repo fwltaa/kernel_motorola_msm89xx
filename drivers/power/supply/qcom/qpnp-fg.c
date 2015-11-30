@@ -7680,6 +7680,12 @@ static int fg_remove(struct platform_device *pdev)
 	struct fg_chip *chip = dev_get_drvdata(&pdev->dev);
 
 	fg_cleanup(chip);
+	if (chip->batt_psy)
+		power_supply_put(chip->batt_psy);
+	if (chip->usb_psy)
+		power_supply_put(chip->usb_psy);
+	if (chip->dc_psy)
+		power_supply_put(chip->dc_psy);
 	dev_set_drvdata(&pdev->dev, NULL);
 	return 0;
 }
@@ -9316,6 +9322,7 @@ static int fg_reset_lockup_set(const char *val, const struct kernel_param *kp)
 	}
 
 	chip = power_supply_get_drvdata(bms_psy);
+	power_supply_put(bms_psy);
 	if (!chip->ima_supported) {
 		pr_err("Cannot set this for non-IMA supported FG\n");
 		fg_reset_on_lockup = old_val;
@@ -9370,6 +9377,7 @@ static int fg_sense_type_set(const char *val, const struct kernel_param *kp)
 	}
 
 	chip = power_supply_get_drvdata(bms_psy);
+	power_supply_put(bms_psy);
 	rc = set_prop_sense_type(chip, fg_sense_type);
 	return rc;
 }
@@ -9392,6 +9400,7 @@ static int fg_restart_set(const char *val, const struct kernel_param *kp)
 		return 0;
 	}
 	chip = power_supply_get_drvdata(bms_psy);
+	power_supply_put(bms_psy);
 
 	mutex_lock(&chip->sysfs_restart_lock);
 	if (fg_restart != 0) {
