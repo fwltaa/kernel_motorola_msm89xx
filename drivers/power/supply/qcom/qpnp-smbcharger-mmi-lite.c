@@ -332,6 +332,12 @@ struct smbchg_chip {
 	struct mutex			apsd_lock;
 	int				apsd_resync_retries;
 	struct delayed_work		heartbeat_work;
+	/* Type-C supply and the current its source advertises */
+	const char			*usbc_psy_name;
+	struct notifier_block		usbc_nb;
+	struct work_struct		usbc_work;
+	int				usbc_current_ma;
+	int				sdp_current_ma;
 	spinlock_t			sec_access_lock;
 	struct mutex			therm_lvl_lock;
 	struct mutex			check_temp_lock;
@@ -1755,6 +1761,14 @@ static int smbchg_set_high_usb_chg_current(struct smbchg_chip *chip,
  *	if CDP/DCP it will look at 0x0C setting
  *		i.e. values in 0x41[1, 0] does not matter
  */
+/* from this advertised current on, Type-C replaces the BC 1.2 limit */
+#define USBC_HIGH_CURRENT_MA	1500
+
+static bool smbchg_usbc_high_current(struct smbchg_chip *chip)
+{
+	return chip->usbc_current_ma >= USBC_HIGH_CURRENT_MA;
+}
+
 static int smbchg_set_usb_current_max(struct smbchg_chip *chip,
 							int current_ma)
 {
@@ -1782,6 +1796,17 @@ static int smbchg_set_usb_current_max(struct smbchg_chip *chip,
 
 	switch (chip->usb_supply_type) {
 	case POWER_SUPPLY_TYPE_USB:
+		/* an SDP by BC 1.2 may advertise more on Type-C */
+		if (smbchg_usbc_high_current(chip) &&
+		    current_ma > CURRENT_150_MA &&
+		    current_ma != CURRENT_500_MA &&
+		    current_ma != CURRENT_900_MA) {
+			rc = smbchg_set_high_usb_chg_current(chip, current_ma);
+			if (rc < 0)
+				pr_err("Couldn't set %dmA rc = %d\n",
+						current_ma, rc);
+			break;
+		}
 		if ((current_ma < CURRENT_150_MA) &&
 				(chip->wa_flags & SMBCHG_USB100_WA))
 			current_ma = CURRENT_150_MA;
@@ -3536,6 +3561,115 @@ static int smbchg_charging_status_change(struct smbchg_chip *chip)
 
 #define DEFAULT_SDP_MA		100
 #define DEFAULT_CDP_MA		1500
+
+static int smbchg_type_icl_ma(struct smbchg_chip *chip,
+			      enum power_supply_type type)
+{
+	if (smbchg_usbc_high_current(chip))
+		return chip->usbc_current_ma;
+
+	if (type == POWER_SUPPLY_TYPE_USB)
+		return chip->sdp_current_ma;
+	if (type == POWER_SUPPLY_TYPE_USB_CDP)
+		return DEFAULT_CDP_MA;
+	if (type == POWER_SUPPLY_TYPE_USB_HVDCP)
+		/* The original driver caps HVDCP right after detection */
+		return min(smbchg_default_hvdcp_icl_ma, HVDCP_ICL_TAPER);
+
+	return smbchg_default_dcp_icl_ma;
+}
+
+/* Current advertised to us as a sink, 0 without a Type-C source */
+static int smbchg_read_usbc_current(struct smbchg_chip *chip)
+{
+	union power_supply_propval online = {0, }, type = {0, }, cur = {0, };
+	struct power_supply *psy;
+	int current_ma = 0;
+
+	/* a factory cable is handled by source detect alone */
+	if (!chip->usbc_psy_name || chip->factory_mode)
+		return 0;
+
+	psy = power_supply_get_by_name(chip->usbc_psy_name);
+	if (!psy)
+		return 0;
+
+	if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE,
+				       &online) && online.intval &&
+	    !power_supply_get_property(psy, POWER_SUPPLY_PROP_TYPE,
+				       &type) &&
+	    type.intval == POWER_SUPPLY_TYPE_UFP &&
+	    !power_supply_get_property(psy, POWER_SUPPLY_PROP_CURRENT_MAX,
+				       &cur))
+		current_ma = cur.intval / 1000;
+	power_supply_put(psy);
+
+	return current_ma;
+}
+
+static void smbchg_usbc_work(struct work_struct *work)
+{
+	struct smbchg_chip *chip = container_of(work, struct smbchg_chip,
+						usbc_work);
+	int current_ma, prev_ma, rc;
+
+	mutex_lock(&chip->usb_status_lock);
+	current_ma = smbchg_read_usbc_current(chip);
+	prev_ma = chip->usbc_current_ma;
+	if (!chip->usb_present || current_ma == prev_ma)
+		goto unlock;
+
+	pr_info("Type-C source current: %d mA\n", current_ma);
+	chip->usbc_current_ma = current_ma;
+	rc = vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
+		  smbchg_type_icl_ma(chip, chip->usb_supply_type));
+	if (rc < 0)
+		pr_err("Couldn't vote for Type-C ICL rc=%d\n", rc);
+	if (current_ma > prev_ma)
+		smbchg_rerun_aicl(chip);
+	if (chip->batt_psy)
+		power_supply_changed(chip->batt_psy);
+unlock:
+	mutex_unlock(&chip->usb_status_lock);
+}
+
+/* atomic notifier: the properties are read from the work */
+static int smbchg_usbc_notifier(struct notifier_block *nb,
+				unsigned long event, void *data)
+{
+	struct smbchg_chip *chip = container_of(nb, struct smbchg_chip,
+						usbc_nb);
+	struct power_supply *psy = data;
+
+	if (event == PSY_EVENT_PROP_CHANGED &&
+	    !strcmp(psy->desc->name, chip->usbc_psy_name))
+		schedule_work(&chip->usbc_work);
+
+	return NOTIFY_OK;
+}
+
+/* a Type-C sink attached before the "usb" supply could be written to */
+static void smbchg_usbc_check_host(struct smbchg_chip *chip)
+{
+	union power_supply_propval online = {0, }, type = {0, };
+	struct power_supply *psy;
+
+	if (!chip->usbc_psy_name)
+		return;
+
+	psy = power_supply_get_by_name(chip->usbc_psy_name);
+	if (!psy)
+		return;
+
+	if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE,
+				       &online) && online.intval &&
+	    !power_supply_get_property(psy, POWER_SUPPLY_PROP_TYPE,
+				       &type) &&
+	    type.intval == POWER_SUPPLY_TYPE_DFP)
+		extcon_set_state_sync(chip->extcon, EXTCON_USB_HOST, true);
+	power_supply_put(psy);
+}
+
 static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 						enum power_supply_type type)
 {
@@ -3550,15 +3684,8 @@ static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 		chip->usb_supply_type = type;
 
 	if (type == POWER_SUPPLY_TYPE_USB)
-		current_limit_ma = DEFAULT_SDP_MA;
-	else if (type == POWER_SUPPLY_TYPE_USB_CDP)
-		current_limit_ma = DEFAULT_CDP_MA;
-	else if (type == POWER_SUPPLY_TYPE_USB_HVDCP)
-		/* The original driver caps HVDCP right after detection */
-		current_limit_ma = min(smbchg_default_hvdcp_icl_ma,
-				       HVDCP_ICL_TAPER);
-	else
-		current_limit_ma = smbchg_default_dcp_icl_ma;
+		chip->sdp_current_ma = DEFAULT_SDP_MA;
+	current_limit_ma = smbchg_type_icl_ma(chip, type);
 
 	pr_smb(PR_STATUS, "Type %d: setting mA = %d\n",
 		type, current_limit_ma);
@@ -3763,6 +3890,7 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	chip->apsd_rerun_cnt = 0;
 	chip->apsd_rerun_at_boot = false;
 	chip->hvdcp_det_done = false;
+	chip->usbc_current_ma = 0;
 	cancel_delayed_work(&chip->usb_insertion_work);
 	cancel_delayed_work(&chip->sdp_fallback_work);
 	chip->sdp_host_seen = false;
@@ -3842,6 +3970,7 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 		"inserted type = %d (%s)", usb_supply_type, usb_type_name);
 
 	smbchg_aicl_deglitch_wa_check(chip);
+	chip->usbc_current_ma = smbchg_read_usbc_current(chip);
 	smbchg_change_usb_supply_type(chip, usb_supply_type);
 
 	/* Only notify USB if it's not a charger */
@@ -4262,7 +4391,9 @@ static int smbchg_set_sdp_current(struct smbchg_chip *chip, int current_ma)
 		/* 0 and 2 mA mean disconnected or suspended, not a host */
 		if (current_ma >= SDP_HOST_MIN_MA)
 			chip->sdp_host_seen = true;
-		vote(chip->usb_icl_votable, PSY_ICL_VOTER, true, current_ma);
+		chip->sdp_current_ma = current_ma;
+		vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
+		     smbchg_type_icl_ma(chip, POWER_SUPPLY_TYPE_USB));
 	}
 
 	return 0;
@@ -4326,6 +4457,13 @@ static int smbchg_usb_set_property(struct power_supply *psy,
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
 		chip->usb_online = val->intval;
+		break;
+	case POWER_SUPPLY_PROP_USB_OTG:
+		/* host mode requested by the Type-C driver */
+		if (!chip->usbc_psy_name)
+			return -EINVAL;
+		extcon_set_state_sync(chip->extcon, EXTCON_USB_HOST,
+				      !!val->intval);
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 	case POWER_SUPPLY_PROP_SDP_CURRENT_MAX:
@@ -4400,6 +4538,10 @@ static int smbchg_get_charge_rate(struct smbchg_chip *chip)
 {
 	if (!is_usb_present(chip))
 		return POWER_SUPPLY_CHARGE_RATE_NONE;
+
+	/* turbo threshold of the full MMI driver */
+	if (chip->usbc_current_ma >= 2000)
+		return POWER_SUPPLY_CHARGE_RATE_TURBO;
 
 	if (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB ||
 	    chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_CDP)
@@ -5333,7 +5475,10 @@ static irqreturn_t usbid_change_handler(int irq, void *_chip)
 	}
 
 	if (chip->usbid_disabled) {
-		extcon_set_state_sync(chip->extcon, EXTCON_USB_HOST, false);
+		/* with Type-C the host state is not ours to clear */
+		if (!chip->usbc_psy_name)
+			extcon_set_state_sync(chip->extcon, EXTCON_USB_HOST,
+					      false);
 		return IRQ_HANDLED;
 	}
 
@@ -6880,6 +7025,8 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 	chip->force_aicl_rerun = of_property_read_bool(node,
 					"qcom,force-aicl-rerun");
 	/* MMI policy flags */
+	of_property_read_string(node, "mmi,usbc-psy-name",
+				&chip->usbc_psy_name);
 	chip->usbid_disabled = of_property_read_bool(node,
 						"qcom,usbid-disabled");
 	chip->usbid_gpio_enabled = of_property_read_bool(node,
@@ -7489,7 +7636,8 @@ static void smbchg_usb_insertion_work(struct work_struct *work)
 	/* a host that enumerated the device raised the limit: leave it */
 	if (!chip->usb_present || !is_usb_present(chip) ||
 	    chip->usb_supply_type != POWER_SUPPLY_TYPE_USB ||
-	    get_client_vote(chip->usb_icl_votable, PSY_ICL_VOTER) >=
+	    (smbchg_usbc_high_current(chip) ? chip->sdp_current_ma :
+	     get_client_vote(chip->usb_icl_votable, PSY_ICL_VOTER)) >=
 							SDP_ENUMERATED_MA)
 		goto unlock;
 
@@ -7777,14 +7925,19 @@ static void smbchg_sdp_fallback_work(struct work_struct *work)
 	    chip->usb_supply_type == POWER_SUPPLY_TYPE_USB) {
 		pr_info("no USB enumeration, charging at %d mA\n",
 			SDP_FALLBACK_MA);
+		chip->sdp_current_ma = SDP_FALLBACK_MA;
 		vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
-		     SDP_FALLBACK_MA);
+		     smbchg_type_icl_ma(chip, POWER_SUPPLY_TYPE_USB));
 	}
 	mutex_unlock(&chip->usb_status_lock);
 }
 
 static void smbchg_cancel_works(struct smbchg_chip *chip)
 {
+	if (chip->usbc_nb.notifier_call)
+		power_supply_unreg_notifier(&chip->usbc_nb);
+	cancel_work_sync(&chip->usbc_work);
+
 	/* the ones that may rerun APSD first, as that queues the resync */
 	cancel_delayed_work_sync(&chip->usb_insertion_work);
 	cancel_delayed_work_sync(&chip->sdp_fallback_work);
@@ -7913,6 +8066,7 @@ static int smbchg_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&chip->apsd_resync_work, smbchg_apsd_resync_work);
 	INIT_DELAYED_WORK(&chip->heartbeat_work,
 			  smbchg_heartbeat_work);
+	INIT_WORK(&chip->usbc_work, smbchg_usbc_work);
 	init_completion(&chip->src_det_lowered);
 	init_completion(&chip->src_det_raised);
 	init_completion(&chip->usbin_uv_lowered);
@@ -8076,6 +8230,21 @@ static int smbchg_probe(struct platform_device *pdev)
 		}
 	}
 
+	/*
+	 * The Type-C supply is looked up on every use rather than deferring
+	 * the probe: its driver needs the "usb" supply registered above.
+	 */
+	if (chip->usbc_psy_name) {
+		chip->usbc_nb.notifier_call = smbchg_usbc_notifier;
+		rc = power_supply_reg_notifier(&chip->usbc_nb);
+		if (rc) {
+			dev_err(chip->dev,
+				"Couldn't register psy notifier rc = %d\n", rc);
+			chip->usbc_nb.notifier_call = NULL;
+			goto out;
+		}
+	}
+
 	rc = smbchg_request_irqs(chip);
 	if (rc < 0) {
 		dev_err(&pdev->dev, "Unable to request irqs rc = %d\n", rc);
@@ -8084,6 +8253,7 @@ static int smbchg_probe(struct platform_device *pdev)
 
 
 	update_usb_status(chip, is_usb_present(chip), false);
+	smbchg_usbc_check_host(chip);
 	dump_regs(chip);
 
 	the_chip = chip;
