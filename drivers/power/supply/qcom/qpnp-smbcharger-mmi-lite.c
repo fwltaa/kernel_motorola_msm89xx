@@ -306,6 +306,8 @@ struct smbchg_chip {
 	struct delayed_work		vfloat_adjust_work;
 	struct delayed_work		hvdcp_det_work;
 	struct delayed_work		usb_insertion_work;
+	struct delayed_work		sdp_fallback_work;
+	bool				sdp_host_seen;
 	struct delayed_work		apsd_resync_work;
 	bool				chgpath_pending;
 	struct mutex			apsd_lock;
@@ -3962,6 +3964,8 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	chip->apsd_rerun_cnt = 0;
 	chip->apsd_rerun_at_boot = false;
 	cancel_delayed_work(&chip->usb_insertion_work);
+	cancel_delayed_work(&chip->sdp_fallback_work);
+	chip->sdp_host_seen = false;
 	/* Clear the OV detected status set before */
 	if (chip->usb_ov_det)
 		chip->usb_ov_det = false;
@@ -4021,6 +4025,9 @@ static bool is_usbin_uv_high(struct smbchg_chip *chip)
 
 #define HVDCP_NOTIFY_MS		2500
 #define SDP_REDETECT_MS		5000
+/* leaves time for the second detection and for the enumeration */
+#define SDP_FALLBACK_MS		10000
+#define SDP_FALLBACK_MA		500
 static void handle_usb_insertion(struct smbchg_chip *chip)
 {
 	enum power_supply_type usb_supply_type;
@@ -4058,6 +4065,10 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 		schedule_delayed_work(&chip->hvdcp_det_work,
 					msecs_to_jiffies(HVDCP_NOTIFY_MS));
 	}
+
+	if (usb_supply_type == POWER_SUPPLY_TYPE_USB && !chip->factory_mode)
+		mod_delayed_work(system_wq, &chip->sdp_fallback_work,
+				 msecs_to_jiffies(SDP_FALLBACK_MS));
 
 	/* A charger plugged in slowly reads as SDP: detect it again later */
 	if (usb_supply_type == POWER_SUPPLY_TYPE_USB &&
@@ -4447,10 +4458,14 @@ static int smbchg_get_prop_batt_current_max(struct smbchg_chip *chip)
 	return val.intval;
 }
 
+#define SDP_HOST_MIN_MA		100
 static int smbchg_set_sdp_current(struct smbchg_chip *chip, int current_ma)
 {
 	if (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB) {
 		pr_smb(PR_MISC, "from USB current_ma = %d\n", current_ma);
+		/* 0 and 2 mA mean disconnected or suspended, not a host */
+		if (current_ma >= SDP_HOST_MIN_MA)
+			chip->sdp_host_seen = true;
 		vote(chip->usb_icl_votable, PSY_ICL_VOTER, true, current_ma);
 	}
 
@@ -7857,10 +7872,27 @@ static int smbchg_reboot(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
+static void smbchg_sdp_fallback_work(struct work_struct *work)
+{
+	struct smbchg_chip *chip = container_of(work, struct smbchg_chip,
+						sdp_fallback_work.work);
+
+	mutex_lock(&chip->usb_status_lock);
+	if (chip->usb_present && !chip->sdp_host_seen &&
+	    chip->usb_supply_type == POWER_SUPPLY_TYPE_USB) {
+		pr_info("no USB enumeration, charging at %d mA\n",
+			SDP_FALLBACK_MA);
+		vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
+		     SDP_FALLBACK_MA);
+	}
+	mutex_unlock(&chip->usb_status_lock);
+}
+
 static void smbchg_cancel_works(struct smbchg_chip *chip)
 {
 	/* the ones that may rerun APSD first, as that queues the resync */
 	cancel_delayed_work_sync(&chip->usb_insertion_work);
+	cancel_delayed_work_sync(&chip->sdp_fallback_work);
 	cancel_delayed_work_sync(&chip->hvdcp_det_work);
 	cancel_delayed_work_sync(&chip->heartbeat_work);
 	cancel_delayed_work_sync(&chip->apsd_resync_work);
@@ -7982,6 +8014,7 @@ static int smbchg_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&chip->vfloat_adjust_work, smbchg_vfloat_adjust_work);
 	INIT_DELAYED_WORK(&chip->hvdcp_det_work, smbchg_hvdcp_det_work);
 	INIT_DELAYED_WORK(&chip->usb_insertion_work, smbchg_usb_insertion_work);
+	INIT_DELAYED_WORK(&chip->sdp_fallback_work, smbchg_sdp_fallback_work);
 	INIT_DELAYED_WORK(&chip->apsd_resync_work, smbchg_apsd_resync_work);
 	INIT_DELAYED_WORK(&chip->heartbeat_work,
 			  smbchg_heartbeat_work);
