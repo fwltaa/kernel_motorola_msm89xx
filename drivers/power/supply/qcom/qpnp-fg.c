@@ -1598,6 +1598,37 @@ static int __fg_interleaved_mem_write(struct fg_chip *chip, u8 *val,
 	return rc;
 }
 
+static int get_prop_capacity_raw(struct fg_chip *chip)
+{
+	u8 cap[2];
+	int rc, capacity = 0, tries = 0;
+
+	while (tries < MAX_TRIES_SOC) {
+		rc = fg_read(chip, cap,
+				chip->soc_base + SOC_MONOTONIC_SOC, 2);
+		if (rc) {
+			pr_err("spmi read failed: addr=%03x, rc=%d\n",
+				chip->soc_base + SOC_MONOTONIC_SOC, rc);
+			return 0;
+		}
+
+		if (cap[0] == cap[1])
+			break;
+
+		tries++;
+	}
+
+	if (tries == MAX_TRIES_SOC) {
+		pr_err("shadow registers do not match\n");
+		return 0;
+	}
+
+	if (cap[0] > 0)
+		capacity = (cap[0] * 100 / FULL_PERCENT);
+
+	return capacity;
+}
+
 static int __fg_interleaved_mem_read(struct fg_chip *chip, u8 *val, u16 address,
 						int offset, int len)
 {
@@ -2248,6 +2279,7 @@ static int get_monotonic_soc_raw(struct fg_chip *chip)
 static int get_prop_capacity(struct fg_chip *chip)
 {
 	int msoc, rc;
+	static int rsoc_init = -EINVAL;
 	bool vbatt_low_sts;
 
 	if (chip->use_last_soc && chip->last_soc) {
@@ -2260,8 +2292,16 @@ static int get_prop_capacity(struct fg_chip *chip)
 
 	if (chip->battery_missing)
 		return MISSING_CAPACITY;
-	if (!chip->profile_loaded && !chip->use_otp_profile)
-		return DEFAULT_CAPACITY;
+	if (!chip->profile_loaded && !chip->use_otp_profile) {
+		if (rsoc_init == -EINVAL) {
+			rsoc_init = get_prop_capacity_raw(chip);
+			if (rsoc_init <= 2)
+				rsoc_init = EMPTY_CAPACITY;
+			else if (rsoc_init >= 100)
+				rsoc_init = FULL_CAPACITY;
+		}
+		return rsoc_init;
+	}
 	if (chip->charge_full)
 		return FULL_CAPACITY;
 	if (chip->soc_empty) {
@@ -6623,7 +6663,6 @@ reschedule:
 	fg_relax(&chip->profile_wakeup_source);
 	return 0;
 }
-
 static void check_empty_work(struct work_struct *work)
 {
 	struct fg_chip *chip = container_of(work,
@@ -7018,6 +7057,7 @@ static int fg_of_init(struct fg_chip *chip)
 	struct device_node *node = chip->pdev->dev.of_node;
 	u32 temp[2] = {0};
 
+	rc = 0;
 	OF_READ_SETTING(FG_MEM_SOFT_HOT, "warm-bat-decidegc", rc, 1);
 	OF_READ_SETTING(FG_MEM_SOFT_COLD, "cool-bat-decidegc", rc, 1);
 	OF_READ_SETTING(FG_MEM_HARD_HOT, "hot-bat-decidegc", rc, 1);
