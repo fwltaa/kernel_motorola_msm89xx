@@ -6845,6 +6845,20 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 				"Couldn't read chg therm limits rc = %d\n", rc);
 			return rc;
 		}
+
+		/*
+		 * Device trees written for the full MMI driver, which have
+		 * temperature zones, list <charger switch> current pairs per
+		 * level. Only the charger current applies here.
+		 */
+		if (of_find_property(node, "qcom,mmi-temp-zones", NULL)) {
+			int i;
+
+			chip->chg_thermal_levels /= 2;
+			for (i = 0; i < chip->chg_thermal_levels; i++)
+				chip->chg_thermal_mitigation[i] =
+					chip->chg_thermal_mitigation[2 * i];
+		}
 	} else
 		chip->chg_thermal_levels = 0;
 
