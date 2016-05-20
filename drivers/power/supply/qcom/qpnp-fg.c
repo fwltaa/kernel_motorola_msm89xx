@@ -6694,14 +6694,17 @@ done:
 	fg_mem_lock(chip);
 	rc = fg_mem_read(chip, nom_cap_buf, NOM_CAP_REG, 2, 0, 0);
 	fg_mem_release(chip);
-	if (!rc) {
-		chip->nom_cap_unbound = ((bcap_uah_2b(nom_cap_buf) > 5100000) ||
-					 (bcap_uah_2b(nom_cap_buf) < 1500000));
-		if (chip->nom_cap_unbound) {
-			pr_err("nominal capacitance unbound: %d\n",
-			       bcap_uah_2b(nom_cap_buf));
-			goto reschedule;
-		}
+	if (rc) {
+		pr_err("Failed to read nominal capacitance: %d\n", rc);
+		goto reschedule;
+	}
+
+	chip->nom_cap_unbound = ((bcap_uah_2b(nom_cap_buf) > 5100000) ||
+				 (bcap_uah_2b(nom_cap_buf) < 1500000));
+	if (chip->nom_cap_unbound) {
+		pr_err("nominal capacitance unbound: %d\n",
+		       bcap_uah_2b(nom_cap_buf));
+		goto reschedule;
 	}
 
 	if (chip->charging_disabled) {
