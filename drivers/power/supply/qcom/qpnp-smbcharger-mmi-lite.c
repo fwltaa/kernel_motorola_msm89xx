@@ -137,7 +137,6 @@ struct smbchg_chip {
 	int				prechg_safety_time;
 	int				bmd_pin_src;
 	int				jeita_temp_hard_limit;
-	int				aicl_rerun_period_s;
 	bool				use_vfloat_adjustments;
 	bool				iterm_disabled;
 	bool				bmd_algo_disabled;
@@ -1528,6 +1527,7 @@ static int smbchg_set_dc_current_max(struct smbchg_chip *chip, int current_ma)
 #define AICL_WL_SEL_CFG			0xF5
 #define AICL_WL_SEL_MASK		SMB_MASK(1, 0)
 #define AICL_WL_SEL_SCHG_LITE_MASK	SMB_MASK(2, 0)
+#define AICL_RERUN_PERIOD_S	45
 static int smbchg_set_aicl_rerun_period_s(struct smbchg_chip *chip,
 								int period_s)
 {
@@ -6319,14 +6319,11 @@ static int smbchg_hw_init(struct smbchg_chip *chip)
 		}
 	}
 
-	if (chip->aicl_rerun_period_s > 0) {
-		rc = smbchg_set_aicl_rerun_period_s(chip,
-				chip->aicl_rerun_period_s);
-		if (rc < 0) {
-			dev_err(chip->dev, "Couldn't set AICL rerun timer rc=%d\n",
-					rc);
-			return rc;
-		}
+	/* Fixed, as in the original driver; the DT value is not used */
+	rc = smbchg_set_aicl_rerun_period_s(chip, AICL_RERUN_PERIOD_S);
+	if (rc < 0) {
+		dev_err(chip->dev, "Couldn't set AICL rerun timer rc=%d\n", rc);
+		return rc;
 	}
 
 	if (chip->enable_hvdcp_9v && (chip->wa_flags & SMBCHG_HVDCP_9V_EN_WA)) {
@@ -6843,8 +6840,6 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 	 */
 	OF_PROP_READ(chip, chip->jeita_temp_hard_limit,
 			"jeita-temp-hard-limit", rc, 1);
-	OF_PROP_READ(chip, chip->aicl_rerun_period_s,
-			"aicl-rerun-period-s", rc, 1);
 
 	/* MMI temperature thresholds, step charging and demo limits */
 	OF_PROP_READ(chip, chip->hot_temp_c,
