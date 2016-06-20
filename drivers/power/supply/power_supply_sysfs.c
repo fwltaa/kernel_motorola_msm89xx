@@ -132,6 +132,13 @@ static const char * const POWER_SUPPLY_SCOPE_TEXT[] = {
 	[POWER_SUPPLY_SCOPE_DEVICE]	= "Device",
 };
 
+static const char * const POWER_SUPPLY_CHARGE_RATE_TEXT[] = {
+	[POWER_SUPPLY_CHARGE_RATE_NONE]		= "None",
+	[POWER_SUPPLY_CHARGE_RATE_NORMAL]	= "Normal",
+	[POWER_SUPPLY_CHARGE_RATE_WEAK]		= "Weak",
+	[POWER_SUPPLY_CHARGE_RATE_TURBO]	= "Turbo",
+};
+
 static struct power_supply_attr power_supply_attrs[] = {
 	/* Properties of type `int' */
 	POWER_SUPPLY_ENUM_ATTR(STATUS),
@@ -255,6 +262,7 @@ static struct power_supply_attr power_supply_attrs[] = {
 	POWER_SUPPLY_ATTR(BATTERY_TYPE),	/* const char *, see show */
 	POWER_SUPPLY_ATTR(MAX_PULSE_ALLOWED),
 	POWER_SUPPLY_ATTR(FORCE_TLIM),
+	POWER_SUPPLY_ENUM_ATTR(CHARGE_RATE),
 	POWER_SUPPLY_ATTR(TYPEC_MODE),
 	POWER_SUPPLY_ATTR(INPUT_CURRENT_LIMITED),
 	/* Properties of type `const char *' */

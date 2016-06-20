@@ -4751,6 +4751,28 @@ static int smbchg_get_iusb(struct smbchg_chip *chip)
 	return iusb_ua;
 }
 
+static bool smbchg_hvdcp_det_check(struct smbchg_chip *chip);
+
+#define WEAK_CHRG_THRSH	450
+static int smbchg_get_charge_rate(struct smbchg_chip *chip)
+{
+	if (!is_usb_present(chip))
+		return POWER_SUPPLY_CHARGE_RATE_NONE;
+
+	if (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB ||
+	    chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_CDP)
+		return POWER_SUPPLY_CHARGE_RATE_NORMAL;
+
+	if (smbchg_hvdcp_det_check(chip))
+		return POWER_SUPPLY_CHARGE_RATE_TURBO;
+
+	if (!chip->vbat_above_headroom && chip->aicl_complete &&
+	    smbchg_get_aicl_level_ma(chip) < WEAK_CHRG_THRSH)
+		return POWER_SUPPLY_CHARGE_RATE_WEAK;
+
+	return POWER_SUPPLY_CHARGE_RATE_NORMAL;
+}
+
 static enum power_supply_property smbchg_battery_properties[] = {
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_PRESENT,
@@ -4774,6 +4796,7 @@ static enum power_supply_property smbchg_battery_properties[] = {
 	POWER_SUPPLY_PROP_CHARGE_FULL,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
+	POWER_SUPPLY_PROP_CHARGE_RATE,
 	POWER_SUPPLY_PROP_SAFETY_TIMER_ENABLE,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_MAX,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_SETTLED,
@@ -4995,6 +5018,9 @@ static int smbchg_battery_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
 		val->intval = get_prop_charge_full_design(chip);
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_RATE:
+		val->intval = smbchg_get_charge_rate(chip);
 		break;
 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
 		val->intval = get_prop_cycle_count(chip);
