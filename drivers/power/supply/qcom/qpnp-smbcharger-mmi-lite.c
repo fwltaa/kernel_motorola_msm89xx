@@ -11,6 +11,7 @@
  */
 #define pr_fmt(fmt) "SMBCHG: %s: " fmt, __func__
 
+#include <linux/reboot.h>
 #include <linux/regmap.h>
 #include <linux/spinlock.h>
 #include <linux/gpio.h>
@@ -166,6 +167,7 @@ struct smbchg_chip {
 	int				test_mode_soc;
 	int				test_mode_temp;
 	bool				factory_mode;
+	struct notifier_block		reboot_nb;
 	bool				is_factory_image;
 	u8				original_usbin_allowance;
 	struct dentry			*debug_root;
@@ -7899,6 +7901,35 @@ static DEVICE_ATTR(force_max_chrg_temp, 0644,
 		force_max_chrg_temp_show,
 		force_max_chrg_temp_store);
 
+/* MMI: stop charging and release the inputs when powering off */
+static int smbchg_reboot(struct notifier_block *nb,
+			 unsigned long event, void *unused)
+{
+	struct smbchg_chip *chip =
+			container_of(nb, struct smbchg_chip, reboot_nb);
+
+	if (event != SYS_POWER_OFF)
+		return NOTIFY_DONE;
+
+	smbchg_charging_en(chip, false);
+	smbchg_usb_suspend(chip, true);
+	smbchg_dc_suspend(chip, true);
+
+	extcon_set_state_sync(chip->extcon, EXTCON_USB, 0);
+	chip->usb_online = 0;
+	power_supply_changed(chip->usb_psy);
+
+	if (chip->factory_mode) {
+		while (is_usb_present(chip))
+			msleep(100);
+		dev_warn(chip->dev, "VBUS UV wait 1 sec!\n");
+		/* Delay 1 sec to allow more VBUS decay */
+		msleep(1000);
+	}
+
+	return NOTIFY_DONE;
+}
+
 static int smbchg_probe(struct platform_device *pdev)
 {
 	int rc;
@@ -8232,6 +8263,11 @@ static int smbchg_probe(struct platform_device *pdev)
 	schedule_delayed_work(&chip->heartbeat_work,
 			      msecs_to_jiffies(2000));
 
+	chip->reboot_nb.notifier_call = smbchg_reboot;
+	chip->reboot_nb.priority = 1;
+	if (register_reboot_notifier(&chip->reboot_nb))
+		dev_err(chip->dev, "Couldn't register reboot notifier\n");
+
 	dev_info(chip->dev,
 		"SMBCHG successfully probe Charger version=%s Revision DIG:%d.%d ANA:%d.%d batt=%d dc=%d usb=%d\n",
 			version_str[chip->schg_version],
@@ -8280,6 +8316,7 @@ static int smbchg_remove(struct platform_device *pdev)
 {
 	struct smbchg_chip *chip = dev_get_drvdata(&pdev->dev);
 
+	unregister_reboot_notifier(&chip->reboot_nb);
 	cancel_delayed_work_sync(&chip->heartbeat_work);
 	device_remove_file(chip->dev, &dev_attr_force_demo_mode);
 	device_remove_file(chip->dev, &dev_attr_factory_image_mode);
