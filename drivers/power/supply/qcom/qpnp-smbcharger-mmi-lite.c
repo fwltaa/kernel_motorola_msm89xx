@@ -4964,9 +4964,10 @@ static int smbchg_battery_get_property(struct power_supply *psy,
 		val->intval = smbchg_get_prop_batt_current_max(chip);
 		break;
 	case POWER_SUPPLY_PROP_HEALTH:
-		val->intval = get_prop_batt_health(chip);
-		/* MMI: intermediate temp states still report GOOD, the
-		   derating is enforced through FCC/vfloat instead */
+		/* MMI: report the software temperature zone. Intermediate
+		   states still report GOOD, the derating is enforced through
+		   FCC/vfloat instead */
+		val->intval = chip->temp_state;
 		if (val->intval == POWER_SUPPLY_HEALTH_WARM) {
 			if (chip->ext_high_temp)
 				val->intval = POWER_SUPPLY_HEALTH_OVERHEAT;
@@ -4980,6 +4981,9 @@ static int smbchg_battery_get_property(struct power_supply *psy,
 			else
 				val->intval = POWER_SUPPLY_HEALTH_GOOD;
 		}
+
+		if (val->intval == MMI_HEALTH_SLIGHTLY_COOL)
+			val->intval = POWER_SUPPLY_HEALTH_GOOD;
 		break;
 	case POWER_SUPPLY_PROP_TECHNOLOGY:
 		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
