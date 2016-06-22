@@ -343,6 +343,10 @@ struct dwc3_msm {
 	struct notifier_block	usbdev_nb;
 	bool			hc_died;
 
+	/* USB ID line wired to a GPIO instead of the PMIC */
+	int			usb_id_gpio;
+	int			usb_id_irq;
+
 	struct extcon_nb	*extcon;
 	int			extcon_count;
 	int			ext_idx;
@@ -3435,6 +3439,83 @@ static int dwc3_msm_vbus_notifier(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
+static void dwc3_msm_usbid_update(struct dwc3_msm *mdwc)
+{
+	enum dwc3_id_state id;
+
+	if (!gpio_is_valid(mdwc->usb_id_gpio) || !mdwc->usb_data_enabled)
+		return;
+
+	id = gpio_get_value(mdwc->usb_id_gpio) ?
+			DWC3_ID_FLOAT : DWC3_ID_GROUND;
+	if (mdwc->id_state == id)
+		return;
+
+	mdwc->id_state = id;
+	dev_dbg(mdwc->dev, "usb id gpio: %s\n",
+		id == DWC3_ID_GROUND ? "ground" : "float");
+	queue_work(mdwc->dwc3_wq, &mdwc->resume_work);
+}
+
+static irqreturn_t dwc3_msm_usbid_irq(int irq, void *data)
+{
+	struct dwc3_msm *mdwc = data;
+
+	pm_wakeup_event(mdwc->dev, 1000);
+	dwc3_msm_usbid_update(mdwc);
+
+	return IRQ_HANDLED;
+}
+
+static int dwc3_msm_usbid_init(struct dwc3_msm *mdwc)
+{
+	struct device *dev = mdwc->dev;
+	struct pinctrl_state *state;
+	struct pinctrl *pinctrl;
+	int irq, ret;
+
+	mdwc->usb_id_gpio = of_get_named_gpio(dev->of_node,
+					      "qcom,usbid-gpio", 0);
+	if (!gpio_is_valid(mdwc->usb_id_gpio))
+		return 0;
+
+	pinctrl = devm_pinctrl_get(dev);
+	if (IS_ERR(pinctrl))
+		return PTR_ERR(pinctrl);
+
+	state = pinctrl_lookup_state(pinctrl, "usbid_default");
+	if (IS_ERR(state))
+		return PTR_ERR(state);
+
+	ret = pinctrl_select_state(pinctrl, state);
+	if (ret)
+		return ret;
+
+	ret = devm_gpio_request_one(dev, mdwc->usb_id_gpio, GPIOF_IN,
+				    "usb_id");
+	if (ret)
+		return ret;
+
+	irq = gpio_to_irq(mdwc->usb_id_gpio);
+	if (irq < 0)
+		return irq;
+
+	ret = devm_request_threaded_irq(dev, irq, NULL, dwc3_msm_usbid_irq,
+			IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING |
+			IRQF_ONESHOT, "dwc3_msm_usb_id", mdwc);
+	if (ret)
+		return ret;
+
+	mdwc->usb_id_irq = irq;
+	enable_irq_wake(irq);
+
+	/* let the pull-up settle, then catch an adapter present at boot */
+	msleep(20);
+	dwc3_msm_usbid_update(mdwc);
+
+	return 0;
+}
+
 static int dwc3_msm_extcon_register(struct dwc3_msm *mdwc)
 {
 	struct device_node *node = mdwc->dev->of_node;
@@ -3523,6 +3604,8 @@ static void dwc3_msm_extcon_replay(struct dwc3_msm *mdwc)
 					     true, edev);
 		}
 	}
+
+	dwc3_msm_usbid_update(mdwc);
 }
 
 static ssize_t orientation_show(struct device *dev,
@@ -4160,6 +4243,10 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		dwc3_ext_event_notify(mdwc);
 	}
 
+	ret = dwc3_msm_usbid_init(mdwc);
+	if (ret)
+		dev_err(&pdev->dev, "USB ID GPIO setup failed: %d\n", ret);
+
 	device_create_file(&pdev->dev, &dev_attr_orientation);
 	device_create_file(&pdev->dev, &dev_attr_mode);
 	device_create_file(&pdev->dev, &dev_attr_speed);
@@ -4186,6 +4273,11 @@ static int dwc3_msm_remove(struct platform_device *pdev)
 	struct dwc3_msm	*mdwc = platform_get_drvdata(pdev);
 	struct dwc3 *dwc = platform_get_drvdata(mdwc->dwc3);
 	int ret_pm;
+
+	if (mdwc->usb_id_irq > 0) {
+		disable_irq_wake(mdwc->usb_id_irq);
+		disable_irq(mdwc->usb_id_irq);
+	}
 
 	device_remove_file(&pdev->dev, &dev_attr_mode);
 	device_remove_file(&pdev->dev, &dev_attr_usb_data_enabled);
