@@ -197,6 +197,11 @@ struct smbchg_chip {
 	const char			*battery_type;
 	enum power_supply_type		usb_supply_type;
 	bool				very_weak_charger;
+	bool				weak_charger_check;
+	bool				vbus_collapsed;
+	int				weak_charger_cnt;
+	ktime_t				weak_charger_cnt_ktime;
+	ktime_t				vbus_collapse_ktime;
 	bool				chg_otg_enabled;
 	bool				flash_triggered;
 	bool				flash_active;
@@ -418,6 +423,7 @@ enum wake_reason {
 #define HVDCP_ICL_VOTER		"HVDCP_ICL_VOTER"
 #define USER_ICL_VOTER		"USER_ICL_VOTER"
 #define WEAK_CHARGER_ICL_VOTER	"WEAK_CHARGER_ICL_VOTER"
+#define MMI_WEAK_ICL_VOTER	"MMI_WEAK_ICL_VOTER"
 #define SW_AICL_ICL_VOTER	"SW_AICL_ICL_VOTER"
 #define CHG_SUSPEND_WORKAROUND_ICL_VOTER "CHG_SUSPEND_WORKAROUND_ICL_VOTER"
 #define SHUTDOWN_WORKAROUND_ICL_VOTER "SHUTDOWN_WORKAROUND_ICL_VOTER"
@@ -4156,6 +4162,7 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 		pr_err("Couldn't set override rc = %d\n", rc);
 
 	vote(chip->usb_icl_votable, WEAK_CHARGER_ICL_VOTER, false, 0);
+	vote(chip->usb_icl_votable, MMI_WEAK_ICL_VOTER, false, 0);
 	chip->usb_icl_delta = 0;
 	vote(chip->usb_icl_votable, SW_AICL_ICL_VOTER, false, 0);
 	vote(chip->aicl_deglitch_short_votable,
@@ -5448,6 +5455,59 @@ out:
  * @chip: pointer to smbchg_chip chip
  * @rt_stat: the status bit indicating chg insertion/removal
  */
+#define WEAK_CHARGER_CURRENT_MA		1000
+#define WEAK_CHARGER_VALID_DELTA_MS	500
+#define WEAK_CHARGER_CNT_DELTA_MS	1500
+/*
+ * A wall charger whose VBUS collapses and recovers within 500 ms twice in
+ * 1.5 s is weak: limit its input current until it is removed.
+ */
+static void smbchg_weak_charger_check(struct smbchg_chip *chip, bool collapsed)
+{
+	enum power_supply_type type = chip->usb_psy_d.type;
+	ktime_t now = ktime_get_boottime();
+
+	if (!chip->weak_charger_check)
+		return;
+
+	if (collapsed && type == POWER_SUPPLY_TYPE_USB_DCP) {
+		chip->vbus_collapse_ktime = now;
+		chip->vbus_collapsed = true;
+		return;
+	}
+
+	if (collapsed || !chip->vbus_collapsed ||
+	    (type != POWER_SUPPLY_TYPE_USB_DCP &&
+	     type != POWER_SUPPLY_TYPE_USB)) {
+		chip->vbus_collapsed = false;
+		chip->weak_charger_cnt = 0;
+		return;
+	}
+
+	/* VBUS recovered from the last collapse */
+	chip->vbus_collapsed = false;
+	if (ktime_ms_delta(now, chip->vbus_collapse_ktime) >
+			WEAK_CHARGER_VALID_DELTA_MS) {
+		chip->weak_charger_cnt = 0;
+		return;
+	}
+
+	if (++chip->weak_charger_cnt == 1) {
+		chip->weak_charger_cnt_ktime = now;
+		return;
+	}
+
+	chip->weak_charger_cnt = 0;
+	if (ktime_ms_delta(now, chip->weak_charger_cnt_ktime) >
+			WEAK_CHARGER_CNT_DELTA_MS)
+		return;
+
+	pr_info("weak charger, limiting input to %d mA\n",
+			WEAK_CHARGER_CURRENT_MA);
+	vote(chip->usb_icl_votable, MMI_WEAK_ICL_VOTER, true,
+			WEAK_CHARGER_CURRENT_MA);
+}
+
 static irqreturn_t usbin_uv_handler(int irq, void *_chip)
 {
 	struct smbchg_chip *chip = _chip;
@@ -5466,6 +5526,10 @@ static irqreturn_t usbin_uv_handler(int irq, void *_chip)
 		chip->hvdcp_3_det_ignore_uv ? "Ignoring":"",
 		chip->usb_present, reg, chip->hvdcp_3_det_ignore_uv,
 		aicl_level);
+
+	/* faked removals toggle USBIN_UV, do not count them */
+	if (!chip->hvdcp_3_det_ignore_uv)
+		smbchg_weak_charger_check(chip, reg & USBIN_UV_BIT);
 
 	/*
 	 * set usb_psy's dp=f dm=f if this is a new insertion, i.e. it is
@@ -6900,6 +6964,8 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 		return -EINVAL;
 	}
 	OF_PROP_READ(chip, chip->resume_delta_mv, "resume-delta-mv", rc, 1);
+	chip->weak_charger_check = of_property_read_bool(node,
+			"qcom,weak-charger-check-enable");
 
 	/*
 	 * use the dt values if they exist, otherwise do not touch the params
