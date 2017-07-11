@@ -11,6 +11,13 @@ config MSMB_CAMERA_LEGACY_V2
 	  adds support for the camera driver stack including sensor, isp
 	  and postprocessing drivers. (Legacy)
 
+config MSMB_CAMERA_2017
+	bool "Motorola 2017 devices (Sanders, Aljeter)"
+	depends on MSMB_CAMERA_LEGACY_V2
+	help
+	  Use the sensor ABI of the 2017 Motorola camera blobs and build the
+	  GPIO flash driver. Leave disabled for Deen.
+
 config MULTI_CAMERA_DEEN
 	bool "Motorola Deen dual-camera EEPROM support"
 	depends on MSMB_CAMERA_LEGACY_V2 && MSM_EEPROM
