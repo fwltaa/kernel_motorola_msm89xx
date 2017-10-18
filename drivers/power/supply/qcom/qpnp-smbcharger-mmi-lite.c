@@ -4472,6 +4472,8 @@ static int smbchg_set_sdp_current(struct smbchg_chip *chip, int current_ma)
 	return 0;
 }
 
+#define MICRO_5V		5000000
+#define MICRO_9V		9000000
 static int smbchg_usb_get_property(struct power_supply *psy,
 				  enum power_supply_property psp,
 				  union power_supply_propval *val)
@@ -4501,6 +4503,14 @@ static int smbchg_usb_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_HEALTH:
 		val->intval = chip->usb_health;
+		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+		/* the highest voltage the charger can negotiate */
+		if (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
+		    chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP_3)
+			val->intval = MICRO_9V;
+		else
+			val->intval = MICRO_5V;
 		break;
 	default:
 		return -EINVAL;
@@ -4558,6 +4568,7 @@ static enum power_supply_property smbchg_usb_properties[] = {
 	POWER_SUPPLY_PROP_REAL_TYPE,
 	POWER_SUPPLY_PROP_HEALTH,
 	POWER_SUPPLY_PROP_SDP_CURRENT_MAX,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX,
 };
 
 #define CHARGE_OUTPUT_VTG_RATIO		840
