@@ -338,6 +338,8 @@ struct smbchg_chip {
 	struct work_struct		usbc_work;
 	int				usbc_current_ma;
 	int				sdp_current_ma;
+	/* from the USB controller node, 0 without it */
+	u32				dcp_icl_ma;
 	bool				pd_charger_force_5v;
 	spinlock_t			sec_access_lock;
 	struct mutex			therm_lvl_lock;
@@ -3577,7 +3579,7 @@ static int smbchg_type_icl_ma(struct smbchg_chip *chip,
 		/* The original driver caps HVDCP right after detection */
 		return min(smbchg_default_hvdcp_icl_ma, HVDCP_ICL_TAPER);
 
-	return smbchg_default_dcp_icl_ma;
+	return chip->dcp_icl_ma ?: smbchg_default_dcp_icl_ma;
 }
 
 /* Current advertised to us as a sink, 0 without a Type-C source */
@@ -6899,6 +6901,7 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 {
 	int rc = 0, ocp_thresh = -EINVAL;
 	int zone_len;
+	struct device_node *dwc_node;
 	struct device_node *node = chip->dev->of_node;
 	const char *dc_psy_type, *bpd;
 
@@ -7076,11 +7079,20 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 					"qcom,low-volt-dcin");
 	chip->force_aicl_rerun = of_property_read_bool(node,
 					"qcom,force-aicl-rerun");
-	/* MMI policy flags */
+	/*
+	 * In 3.18 the DCP limit was set by the USB driver, which reads this
+	 * property; here the charger sets it.
+	 */
+	dwc_node = of_find_compatible_node(NULL, NULL, "qcom,dwc-usb3-msm");
+	of_property_read_u32(dwc_node, "mmi,dcp-max-current",
+			     &chip->dcp_icl_ma);
+	of_node_put(dwc_node);
+
 	of_property_read_string(node, "mmi,usbc-psy-name",
 				&chip->usbc_psy_name);
 	chip->pd_charger_force_5v = of_property_read_bool(node,
 					"qcom,pd-charger-force-5v");
+	/* MMI policy flags */
 	chip->usbid_disabled = of_property_read_bool(node,
 						"qcom,usbid-disabled");
 	chip->usbid_gpio_enabled = of_property_read_bool(node,
