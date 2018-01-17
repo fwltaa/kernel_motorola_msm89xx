@@ -338,6 +338,7 @@ struct smbchg_chip {
 	struct work_struct		usbc_work;
 	int				usbc_current_ma;
 	int				sdp_current_ma;
+	bool				pd_charger_force_5v;
 	spinlock_t			sec_access_lock;
 	struct mutex			therm_lvl_lock;
 	struct mutex			check_temp_lock;
@@ -3607,11 +3608,42 @@ static int smbchg_read_usbc_current(struct smbchg_chip *chip)
 	return current_ma;
 }
 
+#define USBC_5V_UV		5000000
+/* keep a PD source from raising VBUS above 5 V */
+static void smbchg_usbc_force_5v(struct smbchg_chip *chip)
+{
+	union power_supply_propval val = {0, };
+	struct power_supply *psy;
+	int rc;
+
+	/* 0 mA: nothing is sourcing us */
+	if (!chip->pd_charger_force_5v || !smbchg_read_usbc_current(chip))
+		return;
+
+	psy = power_supply_get_by_name(chip->usbc_psy_name);
+	if (!psy)
+		return;
+
+	rc = power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_MAX,
+				       &val);
+	if (rc || val.intval != USBC_5V_UV) {
+		val.intval = USBC_5V_UV;
+		rc = power_supply_set_property(psy,
+				POWER_SUPPLY_PROP_VOLTAGE_MAX, &val);
+		if (rc)
+			pr_err("Couldn't set 5V USBC Voltage rc=%d\n", rc);
+	}
+	power_supply_put(psy);
+}
+
 static void smbchg_usbc_work(struct work_struct *work)
 {
 	struct smbchg_chip *chip = container_of(work, struct smbchg_chip,
 						usbc_work);
 	int current_ma, prev_ma, rc;
+
+	/* may sleep for a new PD contract: not under the status lock */
+	smbchg_usbc_force_5v(chip);
 
 	mutex_lock(&chip->usb_status_lock);
 	current_ma = smbchg_read_usbc_current(chip);
@@ -3727,6 +3759,16 @@ out:
 #define HVDCP_ADAPTER_SEL_MASK	SMB_MASK(5, 4)
 #define HVDCP_5V		0x00
 #define HVDCP_9V		0x10
+
+/*
+ * A board limited to 5 V on PD and without qcom,enable-hvdcp-9v is kept
+ * at 5 V on HVDCP too, as by the full MMI driver.
+ */
+static bool smbchg_hvdcp_5v_only(struct smbchg_chip *chip)
+{
+	return chip->pd_charger_force_5v && !chip->enable_hvdcp_9v;
+}
+
 #define USB_CMD_HVDCP_1		0x42
 #define FORCE_HVDCP_2p0		BIT(3)
 
@@ -3778,7 +3820,8 @@ static void smbchg_hvdcp_det_work(struct work_struct *work)
 	chip->hvdcp_det_done = true;
 
 	if (is_hvdcp_present(chip)) {
-		if (chip->wa_flags & SMBCHG_HVDCP_9V_EN_WA) {
+		if ((chip->wa_flags & SMBCHG_HVDCP_9V_EN_WA) &&
+		    !smbchg_hvdcp_5v_only(chip)) {
 			/* force HVDCP 2.0 */
 			rc = force_9v_hvdcp(chip);
 			if (rc)
@@ -3814,7 +3857,9 @@ static void restore_from_hvdcp_detection(struct smbchg_chip *chip)
 
 	/* switch to 9V HVDCP */
 	rc = smbchg_sec_masked_write(chip, chip->usb_chgpth_base + CHGPTH_CFG,
-				HVDCP_ADAPTER_SEL_MASK, HVDCP_9V);
+				HVDCP_ADAPTER_SEL_MASK,
+				smbchg_hvdcp_5v_only(chip) ?
+						HVDCP_5V : HVDCP_9V);
 	if (rc < 0)
 		pr_err("Couldn't configure HVDCP 9V rc=%d\n", rc);
 
@@ -3840,6 +3885,7 @@ static void restore_from_hvdcp_detection(struct smbchg_chip *chip)
 	chip->hvdcp_3_det_ignore_uv = false;
 
 	if ((chip->schg_version == QPNP_SCHG_LITE)
+				&& !smbchg_hvdcp_5v_only(chip)
 				&& is_hvdcp_present(chip)) {
 		pr_smb(PR_MISC, "Forcing 9V HVDCP 2.0\n");
 		rc = force_9v_hvdcp(chip);
@@ -3972,6 +4018,9 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 	smbchg_aicl_deglitch_wa_check(chip);
 	chip->usbc_current_ma = smbchg_read_usbc_current(chip);
 	smbchg_change_usb_supply_type(chip, usb_supply_type);
+	/* the Type-C source may have been attached before VBUS */
+	if (chip->pd_charger_force_5v && chip->usbc_psy_name)
+		schedule_work(&chip->usbc_work);
 
 	/* Only notify USB if it's not a charger */
 	if (usb_supply_type == POWER_SUPPLY_TYPE_USB ||
@@ -4436,8 +4485,9 @@ static int smbchg_usb_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
 		/* the highest voltage the charger can negotiate */
-		if (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
-		    chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP_3)
+		if ((chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
+		     chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP_3) &&
+		    !smbchg_hvdcp_5v_only(chip))
 			val->intval = MICRO_9V;
 		else
 			val->intval = MICRO_5V;
@@ -6364,7 +6414,9 @@ static int smbchg_hw_init(struct smbchg_chip *chip)
 		}
 		rc = smbchg_sec_masked_write(chip,
 				chip->usb_chgpth_base + CHGPTH_CFG,
-				HVDCP_ADAPTER_SEL_MASK, HVDCP_9V);
+				HVDCP_ADAPTER_SEL_MASK,
+				smbchg_hvdcp_5v_only(chip) ?
+						HVDCP_5V : HVDCP_9V);
 		if (rc < 0) {
 			pr_err("Couldn't set hvdcp config in chgpath_chg rc=%d\n",
 					rc);
@@ -7027,6 +7079,8 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 	/* MMI policy flags */
 	of_property_read_string(node, "mmi,usbc-psy-name",
 				&chip->usbc_psy_name);
+	chip->pd_charger_force_5v = of_property_read_bool(node,
+					"qcom,pd-charger-force-5v");
 	chip->usbid_disabled = of_property_read_bool(node,
 						"qcom,usbid-disabled");
 	chip->usbid_gpio_enabled = of_property_read_bool(node,
