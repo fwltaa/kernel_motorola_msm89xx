@@ -42,6 +42,8 @@ struct bcl_context {
 	struct mutex mode_lock;
 	u32 freq_max;
 	u32 soc_low_threshold;
+	/* do not mitigate a low SoC on a turbo charger */
+	bool charger_mitigate;
 	u32 freq_mask;
 	u32 hotplug_mask;
 	u32 soc_hotplug_mask;
@@ -56,9 +58,15 @@ struct bcl_context {
 
 static struct bcl_context *gbcl;
 static enum bcl_threshold_state bcl_vph_state, bcl_ibat_state, bcl_soc_state;
+static bool bcl_charger_turbo;
 /* written by the mitigation work only */
 static u32 bcl_hotplug_request, bcl_offlined;
 static u32 bcl_max_freq = UINT_MAX;
+
+static bool bcl_soc_needs_mitigation(void)
+{
+	return bcl_soc_state == BCL_LOW_THRESHOLD && !bcl_charger_turbo;
+}
 
 static void bcl_update_cpu_freq(void)
 {
@@ -67,7 +75,7 @@ static void bcl_update_cpu_freq(void)
 
 	if (bcl_vph_state == BCL_LOW_THRESHOLD
 	    || bcl_ibat_state == BCL_HIGH_THRESHOLD
-	    || bcl_soc_state == BCL_LOW_THRESHOLD)
+	    || bcl_soc_needs_mitigation())
 		freq = gbcl->freq_max;
 
 	if (freq == bcl_max_freq)
@@ -88,7 +96,7 @@ static bool bcl_handle_hotplug(void)
 	struct device *dev;
 	int cpu;
 
-	if (bcl_soc_state == BCL_LOW_THRESHOLD ||
+	if (bcl_soc_needs_mitigation() ||
 	    bcl_vph_state == BCL_LOW_THRESHOLD)
 		request = gbcl->soc_hotplug_mask;
 	else if (bcl_ibat_state == BCL_HIGH_THRESHOLD)
@@ -159,12 +167,27 @@ static int bcl_cpufreq_callback(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
+static bool bcl_read_charger_turbo(void)
+{
+	static struct power_supply *batt_psy;
+	union power_supply_propval ret = {0,};
+
+	if (!batt_psy)
+		batt_psy = power_supply_get_by_name("battery");
+	if (!batt_psy || power_supply_get_property(batt_psy,
+				POWER_SUPPLY_PROP_CHARGE_RATE, &ret))
+		return false;
+
+	return ret.intval == POWER_SUPPLY_CHARGE_RATE_TURBO;
+}
+
 /* the fuel gauge is one of the suppliers of this supply */
 static void bcl_power_supply_callback(struct power_supply *psy)
 {
 	static struct power_supply *bms_psy;
 	union power_supply_propval ret = {0,};
 	enum bcl_threshold_state soc_state;
+	bool turbo;
 
 	if (!gbcl || gbcl->mode != BCL_DEVICE_ENABLED)
 		return;
@@ -177,9 +200,11 @@ static void bcl_power_supply_callback(struct power_supply *psy)
 
 	soc_state = (ret.intval <= (int)gbcl->soc_low_threshold) ?
 				BCL_LOW_THRESHOLD : BCL_HIGH_THRESHOLD;
-	if (soc_state == bcl_soc_state)
+	turbo = gbcl->charger_mitigate && bcl_read_charger_turbo();
+	if (soc_state == bcl_soc_state && turbo == bcl_charger_turbo)
 		return;
 	bcl_soc_state = soc_state;
+	bcl_charger_turbo = turbo;
 	bcl_queue_mitigation(0);
 }
 
@@ -235,6 +260,7 @@ static void bcl_mode_set(enum bcl_device_mode mode)
 		if (ret)
 			pr_err("Error disabling BCL. err:%d\n", ret);
 		bcl_soc_state = BCL_THRESHOLD_DISABLED;
+		bcl_charger_turbo = false;
 		bcl_vph_state = BCL_THRESHOLD_DISABLED;
 		bcl_ibat_state = BCL_THRESHOLD_DISABLED;
 		bcl_queue_mitigation(0);
@@ -318,6 +344,9 @@ static int bcl_get_devicetree_data(struct bcl_context *bcl)
 	bcl->hotplug_mask = bcl_get_mask(bcl->dev, "qcom,bcl-hotplug-list");
 	bcl->soc_hotplug_mask = bcl_get_mask(bcl->dev,
 					     "qcom,bcl-soc-hotplug-list");
+
+	bcl->charger_mitigate = of_property_read_bool(bcl->dev->of_node,
+					"qcom,bcl-charger-mitigate-enable");
 
 	ibat_node = of_get_child_by_name(bcl->dev->of_node,
 					 "qcom,ibat-monitor");
