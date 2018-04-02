@@ -96,6 +96,21 @@ enum stepchg_state {
 	STEP_NONE = 0xFF,
 };
 
+struct mmi_temp_zone {
+	int		temp_c;
+	int		fcc_max_ma;
+	int		fcc_norm_ma;
+};
+
+#define MAX_NUM_ZONES	10
+enum mmi_temp_zones_state {
+	ZONE_FIRST = 0,
+	/* states 0-9 are reserved for zones */
+	ZONE_COLD = MAX_NUM_ZONES,
+	ZONE_HOT,
+	ZONE_NONE = 0xFF,
+};
+
 enum charging_limit_modes {
 	CHARGING_LIMIT_OFF,
 	CHARGING_LIMIT_RUN,
@@ -310,6 +325,10 @@ struct smbchg_chip {
 	bool				sdp_host_seen;
 	struct delayed_work		apsd_resync_work;
 	bool				chgpath_pending;
+	struct mmi_temp_zone		temp_zones[MAX_NUM_ZONES];
+	int				temp_num_zones;
+	int				pres_temp_zone;
+	int				temp_zone_fcc_ma;
 	struct mutex			apsd_lock;
 	int				apsd_resync_retries;
 	struct delayed_work		heartbeat_work;
@@ -5555,6 +5574,118 @@ static const char *mmi_temp_state_text(int state)
 	}
 }
 
+#define MIN_TEMP_C		(-20)
+#define ZONE_HYSTERISIS_C	2
+static void mmi_find_temp_zone(struct smbchg_chip *chip, int temp_c)
+{
+	struct mmi_temp_zone *zones = chip->temp_zones;
+	int num_zones = chip->temp_num_zones;
+	int prev_zone = chip->pres_temp_zone;
+	int max_temp = zones[num_zones - 1].temp_c;
+	int hotter_t, hotter_fcc;
+	int colder_t, colder_fcc;
+	int i;
+
+	if (prev_zone == ZONE_NONE) {
+		for (i = num_zones - 1; i >= 0; i--) {
+			if (temp_c >= zones[i].temp_c) {
+				if (i == num_zones - 1)
+					chip->pres_temp_zone = ZONE_HOT;
+				else
+					chip->pres_temp_zone = i + 1;
+				return;
+			}
+		}
+		chip->pres_temp_zone = ZONE_COLD;
+		return;
+	}
+
+	if (prev_zone == ZONE_COLD) {
+		if (temp_c >= MIN_TEMP_C + ZONE_HYSTERISIS_C)
+			chip->pres_temp_zone = ZONE_FIRST;
+	} else if (prev_zone == ZONE_HOT) {
+		if (temp_c <= max_temp - ZONE_HYSTERISIS_C)
+			chip->pres_temp_zone = num_zones - 1;
+	} else {
+		if (prev_zone == ZONE_FIRST) {
+			hotter_fcc = zones[prev_zone + 1].fcc_max_ma;
+			colder_fcc = 0;
+			hotter_t = zones[prev_zone].temp_c;
+			colder_t = MIN_TEMP_C;
+		} else if (prev_zone == num_zones - 1) {
+			hotter_fcc = 0;
+			colder_fcc = zones[prev_zone - 1].fcc_max_ma;
+			hotter_t = zones[prev_zone].temp_c;
+			colder_t = zones[prev_zone - 1].temp_c;
+		} else {
+			hotter_fcc = zones[prev_zone + 1].fcc_max_ma;
+			colder_fcc = zones[prev_zone - 1].fcc_max_ma;
+			hotter_t = zones[prev_zone].temp_c;
+			colder_t = zones[prev_zone - 1].temp_c;
+		}
+
+		if (zones[prev_zone].fcc_max_ma < hotter_fcc)
+			hotter_t += ZONE_HYSTERISIS_C;
+
+		if (zones[prev_zone].fcc_max_ma < colder_fcc)
+			colder_t -= ZONE_HYSTERISIS_C;
+
+		if (temp_c < MIN_TEMP_C)
+			chip->pres_temp_zone = ZONE_COLD;
+		else if (temp_c >= max_temp)
+			chip->pres_temp_zone = ZONE_HOT;
+		else if (temp_c >= hotter_t)
+			chip->pres_temp_zone++;
+		else if (temp_c < colder_t)
+			chip->pres_temp_zone--;
+	}
+}
+
+/* Charge current of the temperature zone, as in the full MMI driver */
+static void smbchg_check_zone_temp_state(struct smbchg_chip *chip,
+					 int batt_temp)
+{
+	struct mmi_temp_zone *zones = chip->temp_zones;
+	int last = chip->temp_num_zones - 1;
+	int prev_fcc_ma = chip->temp_zone_fcc_ma;
+	int zone;
+
+	switch (chip->temp_state) {
+	case POWER_SUPPLY_HEALTH_COOL:
+		chip->pres_temp_zone = ZONE_FIRST;
+		chip->temp_zone_fcc_ma = zones[ZONE_FIRST].fcc_max_ma;
+		break;
+	case POWER_SUPPLY_HEALTH_WARM:
+		chip->pres_temp_zone = last;
+		chip->temp_zone_fcc_ma = zones[last].fcc_max_ma;
+		break;
+	case POWER_SUPPLY_HEALTH_COLD:
+		chip->pres_temp_zone = ZONE_COLD;
+		chip->temp_zone_fcc_ma = zones[ZONE_FIRST].fcc_norm_ma;
+		break;
+	case POWER_SUPPLY_HEALTH_OVERHEAT:
+		chip->pres_temp_zone = ZONE_HOT;
+		chip->temp_zone_fcc_ma = zones[ZONE_FIRST].fcc_norm_ma;
+		break;
+	default:
+		/* good, or the slightly cool state of this driver */
+		mmi_find_temp_zone(chip, batt_temp);
+		zone = chip->pres_temp_zone;
+		/* the first and the last zone keep the previous current */
+		if (zone > ZONE_FIRST && zone < last)
+			chip->temp_zone_fcc_ma =
+				chip->stepchg_state == STEP_MAX ?
+				zones[zone].fcc_max_ma : zones[zone].fcc_norm_ma;
+		break;
+	}
+
+	if (chip->temp_zone_fcc_ma != prev_fcc_ma) {
+		pr_info("temp zone %d at %dC: %d mA\n", chip->pres_temp_zone,
+			batt_temp, chip->temp_zone_fcc_ma);
+		chip->chgpath_pending = true;
+	}
+}
+
 static void smbchg_check_temp_state(struct smbchg_chip *chip, int batt_temp)
 {
 	int hotspot;
@@ -5622,6 +5753,8 @@ static void smbchg_check_temp_state(struct smbchg_chip *chip, int batt_temp)
 			mmi_temp_state_text(next_state), batt_temp);
 		chip->temp_state = next_state;
 	}
+	if (chip->temp_num_zones)
+		smbchg_check_zone_temp_state(chip, batt_temp);
 	mutex_unlock(&chip->check_temp_lock);
 
 	return;
@@ -5657,6 +5790,10 @@ static void smbchg_set_temp_chgpath(struct smbchg_chip *chip, int prev_temp)
 	else if (chip->temp_state == POWER_SUPPLY_HEALTH_GOOD)
 		chip->temp_allowed_fastchg_current_ma =
 			chip->temp_good_current_ma;
+
+	/* the temperature zones replace the current of each state */
+	if (chip->temp_num_zones)
+		chip->temp_allowed_fastchg_current_ma = chip->temp_zone_fcc_ma;
 
 	if (chip->ext_high_temp ||
 	    (chip->temp_state == POWER_SUPPLY_HEALTH_COLD) ||
@@ -6564,6 +6701,7 @@ do {									\
 static int smb_parse_dt(struct smbchg_chip *chip)
 {
 	int rc = 0, ocp_thresh = -EINVAL;
+	int zone_len;
 	struct device_node *node = chip->dev->of_node;
 	const char *dc_psy_type, *bpd;
 
@@ -6703,6 +6841,22 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 	chip->temp_good_current_ma = chip->cfg_fastchg_current_ma;
 	chip->temp_allowed_fastchg_current_ma = chip->temp_good_current_ma;
 	chip->chg_fcc_cap_ma = chip->cfg_fastchg_current_ma;
+
+	/* <upper temperature, max step current, current of the other steps> */
+	chip->pres_temp_zone = ZONE_NONE;
+	chip->temp_zone_fcc_ma = chip->cfg_fastchg_current_ma;
+	zone_len = of_property_count_u32_elems(node, "qcom,mmi-temp-zones");
+	if (zone_len >= 6 && !(zone_len % 3)) {
+		chip->temp_num_zones = min(zone_len / 3, MAX_NUM_ZONES);
+		rc = of_property_read_u32_array(node, "qcom,mmi-temp-zones",
+				(u32 *)chip->temp_zones,
+				chip->temp_num_zones * 3);
+		if (rc) {
+			dev_err(chip->dev, "Couldn't read temp zones rc = %d\n",
+				rc);
+			return rc;
+		}
+	}
 
 	/* read boolean configuration properties */
 	chip->use_vfloat_adjustments = of_property_read_bool(node,
