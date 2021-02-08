@@ -1,6 +1,9 @@
 source "techpack/camera-legacy/Kconfig"
 source "techpack/camera-legacy-n/Kconfig"
 
+config NO_TECHPACK_AUDIO
+	bool "Skip compilation of the audio techpack"
+
 config MACH_MOTOROLA_SANDERS
 	bool "Motorola Moto G5S Plus (sanders)"
 
