@@ -548,4 +548,6 @@ source "drivers/misc/habanalabs/Kconfig"
 
 source "drivers/misc/utag/Kconfig"
 
+source "drivers/misc/moto-dtv/Kconfig"
+
 endmenu
