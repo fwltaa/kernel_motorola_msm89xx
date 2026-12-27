@@ -138,7 +138,7 @@ int isdbt_hw_setting(void)
 	gpio_direction_input(GPIO_ISDBT_IRQ);
 
 	err = request_irq(gpio_to_irq(GPIO_ISDBT_IRQ), isdbt_irq
-		, IRQF_DISABLED | IRQF_TRIGGER_FALLING, FC8300_NAME, NULL);
+		, IRQF_TRIGGER_FALLING, FC8300_NAME, NULL);
 
 	if (err < 0) {
 		print_log(0,
@@ -725,7 +725,8 @@ void isdbt_exit(void)
 
 }
 
-module_init(isdbt_init);
+/* Built in, this has to run after the SPI controller has probed. */
+late_initcall_sync(isdbt_init);
 module_exit(isdbt_exit);
 
 MODULE_LICENSE("Dual BSD/GPL");
