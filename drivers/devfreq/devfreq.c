@@ -101,6 +101,52 @@ static long find_available_max_freq(struct devfreq *devfreq)
 	return max_freq;
 }
 
+/*
+ * Keep supporting devfreq profiles that provide their own frequency table.
+ * Older devfreq versions used that table for the limits, while newer
+ * versions normally get the limits from the OPP table.
+ */
+static int devfreq_get_freq_limits(struct devfreq *devfreq,
+				   long *min_freq, long *max_freq)
+{
+	struct devfreq_dev_profile *profile = devfreq->profile;
+	int count, i;
+
+	count = dev_pm_opp_get_opp_count(devfreq->dev.parent);
+	if (count == -ENODEV) {
+		unsigned long min, max;
+
+		if (!profile->freq_table || !profile->max_state)
+			return -ENODEV;
+
+		min = profile->freq_table[0];
+		max = min;
+		for (i = 1; i < profile->max_state; i++) {
+			if (min > profile->freq_table[i])
+				min = profile->freq_table[i];
+			if (max < profile->freq_table[i])
+				max = profile->freq_table[i];
+		}
+
+		*min_freq = min;
+		*max_freq = max;
+		return 0;
+	}
+
+	if (count <= 0)
+		return count ? count : -EINVAL;
+
+	*min_freq = find_available_min_freq(devfreq);
+	if (*min_freq < 0)
+		return *min_freq;
+
+	*max_freq = find_available_max_freq(devfreq);
+	if (*max_freq < 0)
+		return *max_freq;
+
+	return 0;
+}
+
 /**
  * devfreq_get_freq_level() - Lookup freq_table for the frequency
  * @devfreq:	the devfreq instance
@@ -538,13 +584,17 @@ static int devfreq_notifier_call(struct notifier_block *nb, unsigned long type,
 				 void *devp)
 {
 	struct devfreq *devfreq = container_of(nb, struct devfreq, nb);
+	long min_freq, max_freq;
 	int err = -EINVAL;
 
 	mutex_lock(&devfreq->lock);
 
-	devfreq->scaling_min_freq = find_available_min_freq(devfreq);
+	err = devfreq_get_freq_limits(devfreq, &min_freq, &max_freq);
+	if (err)
+		goto out;
 
-	devfreq->scaling_max_freq = find_available_max_freq(devfreq);
+	devfreq->scaling_min_freq = min_freq;
+	devfreq->scaling_max_freq = max_freq;
 	if (!devfreq->scaling_max_freq) {
 		devfreq->scaling_max_freq = ULONG_MAX;
 		goto out;
@@ -601,7 +651,7 @@ struct devfreq *devfreq_add_device(struct device *dev,
 	struct devfreq *devfreq;
 	struct devfreq_governor *governor;
 	int err = 0;
-	long freq;
+	long min_freq, max_freq;
 
 	if (!dev || !profile || !governor_name) {
 		dev_err(dev, "%s: Invalid parameters.\n", __func__);
@@ -647,21 +697,13 @@ struct devfreq *devfreq_add_device(struct device *dev,
 		mutex_lock(&devfreq->lock);
 	}
 
-	freq = find_available_min_freq(devfreq);
-	if (freq < 0) {
+	err = devfreq_get_freq_limits(devfreq, &min_freq, &max_freq);
+	if (err) {
 		mutex_unlock(&devfreq->lock);
-		err = -EINVAL;
 		goto err_dev;
 	}
-	devfreq->min_freq = devfreq->scaling_min_freq = freq;
-
-	freq = find_available_max_freq(devfreq);
-	if (freq < 0) {
-		mutex_unlock(&devfreq->lock);
-		err = -EINVAL;
-		goto err_dev;
-	}
-	devfreq->max_freq = devfreq->scaling_max_freq = freq;
+	devfreq->min_freq = devfreq->scaling_min_freq = min_freq;
+	devfreq->max_freq = devfreq->scaling_max_freq = max_freq;
 
 	dev_set_name(&devfreq->dev, "%s", dev_name(dev));
 	err = device_register(&devfreq->dev);
