@@ -57,7 +57,9 @@ static int msm_get_read_mem_size
 		}
 		for (i = 0; i < eeprom_map->memory_map_size; i++) {
 			if (eeprom_map->mem_settings[i].i2c_operation ==
-				MSM_CAM_READ) {
+				MSM_CAM_READ ||
+				eeprom_map->mem_settings[i].i2c_operation ==
+				MSM_CAM_READ_LOOP) {
 				size += eeprom_map->mem_settings[i].reg_data;
 			}
 		}
@@ -406,6 +408,39 @@ static int eeprom_parse_memory_map(struct msm_eeprom_ctrl_t *e_ctrl,
 					goto clean_up;
 				}
 				memptr += eeprom_map->mem_settings[i].reg_data;
+			}
+			break;
+			case MSM_CAM_READ_LOOP: {
+				uint16_t data;
+				uint16_t count =
+					eeprom_map->mem_settings[i].reg_data;
+				uint16_t m;
+
+				if (eeprom_map->mem_settings[i].data_type !=
+					MSM_CAMERA_I2C_BYTE_DATA) {
+					pr_err("%s: read loop requires byte data\n",
+						__func__);
+					rc = -EINVAL;
+					goto clean_up;
+				}
+				e_ctrl->i2c_client.addr_type =
+					eeprom_map->mem_settings[i].addr_type;
+				for (m = 0; m < count; m++) {
+					data = 0;
+					rc = e_ctrl->i2c_client.i2c_func_tbl->
+						i2c_read(&e_ctrl->i2c_client,
+							eeprom_map->mem_settings[i].reg_addr,
+							&data,
+							eeprom_map->mem_settings[i].data_type);
+					if (rc < 0) {
+						pr_err("%s: read loop failed\n",
+							__func__);
+						goto clean_up;
+					}
+					memptr[m] = (uint8_t)data;
+					msleep(eeprom_map->mem_settings[i].delay);
+				}
+				memptr += count;
 			}
 			break;
 			default:
