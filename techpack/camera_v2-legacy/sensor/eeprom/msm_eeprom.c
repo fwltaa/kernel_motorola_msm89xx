@@ -14,6 +14,8 @@
 #include <linux/of_gpio.h>
 #include <linux/delay.h>
 #include <linux/crc32.h>
+#include <linux/limits.h>
+#include <linux/slab.h>
 #include "msm_sd.h"
 #include "msm_cci.h"
 #include "msm_eeprom.h"
@@ -590,6 +592,73 @@ static int msm_eeprom_get_cmm_data(struct msm_eeprom_ctrl_t *e_ctrl,
 	return rc;
 }
 
+#ifdef MULTI_CAMERA_DEEN
+#define GT24C64_PAGE_SIZE 32
+
+static int bst_eeprom_read_dualcam_cal_data(struct msm_eeprom_ctrl_t *e_ctrl,
+	uint32_t offset, void __user *user_buf, uint32_t num_bytes)
+{
+	u8 *data;
+	int rc;
+
+	if (!num_bytes || num_bytes > e_ctrl->cal_data.num_data ||
+	    offset > U16_MAX || num_bytes - 1 > U16_MAX - offset)
+		return -EINVAL;
+
+	data = kmalloc(num_bytes, GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
+
+	rc = e_ctrl->i2c_client.i2c_func_tbl->i2c_read_seq(
+		&e_ctrl->i2c_client, offset, data, num_bytes);
+	if (rc >= 0 && copy_to_user(user_buf, data, num_bytes))
+		rc = -EFAULT;
+
+	kfree(data);
+	return rc;
+}
+
+static int bst_eeprom_write_dualcam_cal_data(struct msm_eeprom_ctrl_t *e_ctrl,
+	uint32_t offset, void __user *user_buf, uint32_t num_bytes)
+{
+	u8 *data;
+	u32 current_offset = offset;
+	u32 remaining = num_bytes;
+	int rc = 0;
+
+	if (!num_bytes || num_bytes > e_ctrl->cal_data.num_data ||
+	    offset > U16_MAX || num_bytes - 1 > U16_MAX - offset)
+		return -EINVAL;
+
+	data = kmalloc(num_bytes, GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
+	if (copy_from_user(data, user_buf, num_bytes)) {
+		kfree(data);
+		return -EFAULT;
+	}
+
+	while (remaining) {
+		u32 page_remaining = GT24C64_PAGE_SIZE -
+			(current_offset % GT24C64_PAGE_SIZE);
+		u32 write_size = min(remaining, page_remaining);
+
+		rc = e_ctrl->i2c_client.i2c_func_tbl->i2c_write_seq(
+			&e_ctrl->i2c_client, current_offset,
+			data + num_bytes - remaining, write_size);
+		if (rc < 0)
+			break;
+
+		current_offset += write_size;
+		remaining -= write_size;
+		msleep(10);
+	}
+
+	kfree(data);
+	return rc;
+}
+#endif
+
 static int eeprom_config_read_cal_data(struct msm_eeprom_ctrl_t *e_ctrl,
 	struct msm_eeprom_cfg_data *cdata)
 {
@@ -653,6 +722,20 @@ static int msm_eeprom_config(struct msm_eeprom_ctrl_t *e_ctrl,
 		CDBG("%s E CFG_EEPROM_GET_MM_INFO\n", __func__);
 		rc = msm_eeprom_get_cmm_data(e_ctrl, cdata);
 		break;
+#ifdef MULTI_CAMERA_DEEN
+	case BST_CFG_EEPROM_WRITE_DUALCAM_CALI_DATA:
+		rc = bst_eeprom_write_dualcam_cal_data(e_ctrl,
+			cdata->cfg.bst_write_data.offset_addr,
+			(void __user *)cdata->cfg.bst_write_data.dbuffer,
+			cdata->cfg.bst_write_data.num_bytes);
+		break;
+	case BST_CFG_EEPROM_READ_DUALCAM_CALI_DATA:
+		rc = bst_eeprom_read_dualcam_cal_data(e_ctrl,
+			cdata->cfg.bst_read_data.offset_addr,
+			(void __user *)cdata->cfg.bst_read_data.dbuffer,
+			cdata->cfg.bst_read_data.num_bytes);
+		break;
+#endif
 	case CFG_EEPROM_INIT:
 		if (e_ctrl->userspace_probe == 0) {
 			pr_err("%s:%d Eeprom already probed at kernel boot",
@@ -1512,6 +1595,28 @@ static int msm_eeprom_config32(struct msm_eeprom_ctrl_t *e_ctrl,
 		CDBG("%s E CFG_EEPROM_READ_CAL_DATA\n", __func__);
 		rc = eeprom_config_read_cal_data32(e_ctrl, argp);
 		break;
+#ifdef MULTI_CAMERA_DEEN
+	case CFG_EEPROM_GET_MM_INFO:
+		cdata->cfg.get_cmm_data.cmm_support =
+			e_ctrl->eboard_info->cmm_data.cmm_support;
+		cdata->cfg.get_cmm_data.cmm_compression =
+			e_ctrl->eboard_info->cmm_data.cmm_compression;
+		cdata->cfg.get_cmm_data.cmm_size =
+			e_ctrl->eboard_info->cmm_data.cmm_size;
+		break;
+	case BST_CFG_EEPROM_WRITE_DUALCAM_CALI_DATA:
+		rc = bst_eeprom_write_dualcam_cal_data(e_ctrl,
+			cdata->cfg.bst_write_data.offset_addr,
+			compat_ptr(cdata->cfg.bst_write_data.dbuffer),
+			cdata->cfg.bst_write_data.num_bytes);
+		break;
+	case BST_CFG_EEPROM_READ_DUALCAM_CALI_DATA:
+		rc = bst_eeprom_read_dualcam_cal_data(e_ctrl,
+			cdata->cfg.bst_read_data.offset_addr,
+			compat_ptr(cdata->cfg.bst_read_data.dbuffer),
+			cdata->cfg.bst_read_data.num_bytes);
+		break;
+#endif
 	case CFG_EEPROM_INIT:
 		if (e_ctrl->userspace_probe == 0) {
 			pr_err("%s:%d Eeprom already probed at kernel boot",
@@ -1675,6 +1780,10 @@ static int msm_eeprom_platform_probe(struct platform_device *pdev)
 	rc = msm_eeprom_get_dt_data(e_ctrl);
 	if (rc < 0)
 		goto board_free;
+
+	rc = msm_eeprom_cmm_dts(eb_info, of_node);
+	if (rc < 0)
+		CDBG("%s CMM data not present\n", __func__);
 
 	if (e_ctrl->userspace_probe == 0) {
 		rc = of_property_read_u32(of_node, "qcom,slave-addr",
