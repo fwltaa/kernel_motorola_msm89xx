@@ -1,0 +1,14 @@
+menu "Camera (Legacy V2)"
+
+config MSMB_CAMERA_LEGACY_V2
+	bool "Qualcomm MSM camera and video capture 2.0 support (Legacy V2)"
+	depends on !MSMB_CAMERA_LEGACY
+	select MSMB_CAMERA
+	help
+	---help---
+	  Say Y here to enable selecting the video adapters for
+	  Qualcomm msm camera and video capture 2.0, enabling this
+	  adds support for the camera driver stack including sensor, isp
+	  and postprocessing drivers. (Legacy)
+
+endmenu
