@@ -419,4 +419,11 @@ config MACH_XIAOMI_OXYGEN
 	  Support for the Xiaomi Max 2 platform
 	  which is based on QCOM MSM8953 chipset.
 
+config MACH_MOTOROLA_SANDERS
+	bool "Motorola Moto G5S Plus (sanders)"
+	depends on ARCH_MSM8953
+	help
+	  Support for the Motorola Moto G5S Plus
+	  which is based on QCOM MSM8953 chipset.
+
 endmenu

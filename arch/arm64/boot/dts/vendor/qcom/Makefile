@@ -1,4 +1,4 @@
-ifneq ($(CONFIG_MACH_XIAOMI_OXYGEN),y)
+ifeq ($(CONFIG_MACH_XIAOMI_OXYGEN)$(CONFIG_MACH_MOTOROLA_SANDERS),)
 
 dtb-$(CONFIG_ARCH_QCOM)	+= apq8016-sbc.dtb msm8916-mtp.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= msm8996-mtp.dtb
@@ -683,6 +683,15 @@ dtb-$(CONFIG_ARCH_SDM845_VM) += sdm845-vm.dtb
 else # CONFIG_MACH_XIAOMI_OXYGEN
 
 dtb-$(CONFIG_MACH_XIAOMI_OXYGEN) += oxygen/msm8953-oxygen.dtb
+
+ifeq ($(CONFIG_MACH_MOTOROLA_SANDERS),y)
+DTC_FLAGS += -p 1024
+
+dtb-y += msm8953-sanders-p1.dtb \
+	msm8953-sanders-p2.dtb \
+	msm8953-sanders-p3.dtb \
+	msm8953-sanders-p4.dtb
+endif
 
 endif # CONFIG_MACH_XIAOMI_OXYGEN
 
