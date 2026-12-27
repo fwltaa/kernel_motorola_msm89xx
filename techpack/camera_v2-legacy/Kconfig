@@ -11,4 +11,11 @@ config MSMB_CAMERA_LEGACY_V2
 	  adds support for the camera driver stack including sensor, isp
 	  and postprocessing drivers. (Legacy)
 
+config MULTI_CAMERA_DEEN
+	bool "Motorola Deen dual-camera EEPROM support"
+	depends on MSMB_CAMERA_LEGACY_V2 && MSM_EEPROM
+	help
+	  Enable dual-camera calibration EEPROM access used by the Motorola
+	  Deen camera HAL.
+
 endmenu
