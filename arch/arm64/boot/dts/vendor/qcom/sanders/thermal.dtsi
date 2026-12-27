@@ -1,0 +1,60 @@
+&soc {
+	qcom,msm-thermal {
+		qcom,config-info = "sanders";
+	};
+
+	sys_temp_support {
+		compatible = "mmi,sys-temp";
+		mmi,temperature-names = "front_temp",
+					"back_temp";
+		status = "ok";
+	};
+};
+
+&pm8953_vadc {
+	pa_therm1 {
+		label = "board_id";
+		qcom,scale-fn-type = <0>;
+		qcom,iio-chan-type-override = "IIO_VOLTAGE";
+		/delete-property/ qcom,vadc-thermal-node;
+	};
+
+	case_therm {
+		label = "msm_therm";
+		qcom,scale-fn-type = <1>;
+		qcom,iio-chan-type-override = "IIO_TEMP";
+	};
+};
+
+/*
+ * The VADC is not a thermal sensor provider on this kernel, so bridge the
+ * channels through adc-tm to make the thermal zones readable.
+ */
+&pm8953_adc_tm_iio {
+	io-channels = <&pm8953_vadc VADC_LR_MUX3_BUF_XO_THERM>,
+		      <&pm8953_vadc VADC_P_MUX4_1_1>,
+		      <&pmi8950_vadc VADC_CHG_TEMP_LEGACY>;
+
+	case_therm {
+		reg = <VADC_P_MUX4_1_1>;
+		label = "case_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+
+	chg_temp {
+		reg = <VADC_CHG_TEMP_LEGACY>;
+		label = "chg_temp";
+		qcom,hw-settle-time = <200>;
+	};
+};
+
+&thermal_zones {
+	case-therm-adc {
+		thermal-sensors = <&pm8953_adc_tm_iio VADC_P_MUX4_1_1>;
+	};
+
+	chg-temp-adc {
+		thermal-sensors = <&pm8953_adc_tm_iio VADC_CHG_TEMP_LEGACY>;
+	};
+};

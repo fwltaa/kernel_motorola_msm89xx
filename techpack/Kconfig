@@ -1,2 +1,5 @@
 source "techpack/camera-legacy/Kconfig"
 source "techpack/camera-legacy-n/Kconfig"
+
+config MACH_MOTOROLA_SANDERS
+	bool "Motorola Moto G5S Plus (sanders)"

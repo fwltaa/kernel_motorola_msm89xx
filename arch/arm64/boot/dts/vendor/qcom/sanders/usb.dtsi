@@ -1,0 +1,25 @@
+&tlmm {
+	usb_id_int_active {
+		usb_id_active: default {
+			mux {
+				pins = "gpio59";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio59";
+				drive-strength = <8>;
+				bias-pull-up;
+			};
+		};
+	};
+};
+
+&usb3 {
+	qcom,usbid-gpio = <&tlmm 59 0>;
+	pinctrl-names = "usbid_default";
+	pinctrl-0 = <&usb_id_active>;
+	vbus_dwc3-supply = <&smbcharger_charger_otg>;
+	dpdm-supply = <&qusb_phy>;
+	extcon = <&qpnp_smbcharger>;
+};
