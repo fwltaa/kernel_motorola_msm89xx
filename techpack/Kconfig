@@ -1,4 +1,5 @@
 source "techpack/camera-legacy/Kconfig"
+source "techpack/camera_v2-legacy/Kconfig"
 source "techpack/camera-legacy-n/Kconfig"
 
 config NO_TECHPACK_AUDIO
