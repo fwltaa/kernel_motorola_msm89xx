@@ -629,6 +629,7 @@ static int msm_eeprom_get_cmm_data(struct msm_eeprom_ctrl_t *e_ctrl,
 
 #ifdef MULTI_CAMERA_DEEN
 #define GT24C64_PAGE_SIZE 32
+#define GT24C64_SIZE 0x2000
 
 static int bst_eeprom_read_dualcam_cal_data(struct msm_eeprom_ctrl_t *e_ctrl,
 	uint32_t offset, void __user *user_buf, uint32_t num_bytes)
@@ -637,7 +638,7 @@ static int bst_eeprom_read_dualcam_cal_data(struct msm_eeprom_ctrl_t *e_ctrl,
 	int rc;
 
 	if (!num_bytes || num_bytes > e_ctrl->cal_data.num_data ||
-	    offset > U16_MAX || num_bytes - 1 > U16_MAX - offset)
+	    offset >= GT24C64_SIZE || num_bytes > GT24C64_SIZE - offset)
 		return -EINVAL;
 
 	data = kmalloc(num_bytes, GFP_KERNEL);
@@ -662,7 +663,7 @@ static int bst_eeprom_write_dualcam_cal_data(struct msm_eeprom_ctrl_t *e_ctrl,
 	int rc = 0;
 
 	if (!num_bytes || num_bytes > e_ctrl->cal_data.num_data ||
-	    offset > U16_MAX || num_bytes - 1 > U16_MAX - offset)
+	    offset >= GT24C64_SIZE || num_bytes > GT24C64_SIZE - offset)
 		return -EINVAL;
 
 	data = kmalloc(num_bytes, GFP_KERNEL);
