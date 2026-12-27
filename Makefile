@@ -636,6 +636,10 @@ endif # KBUILD_EXTMOD
 
 ifeq ($(dot-config),1)
 include include/config/auto.conf
+
+ifeq ($(CONFIG_MSMB_CAMERA_LEGACY_V2),y)
+LINUXINCLUDE := -I$(srctree)/techpack/camera_v2-legacy/include $(LINUXINCLUDE)
+endif
 endif
 
 # The all: target is the default when no target is given on the
