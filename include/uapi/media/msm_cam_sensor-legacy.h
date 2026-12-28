@@ -1,1 +1,1 @@
-../../../techpack/camera-legacy/include/uapi/media/msm_cam_sensor-legacy.h
+../../../techpack/camera_v2-legacy/include/uapi/media/msm_cam_sensor-legacy.h
