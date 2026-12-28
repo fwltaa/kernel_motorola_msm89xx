@@ -194,3 +194,4 @@ obj-$(CONFIG_GNSS)		+= gnss/
 obj-y				+= sensors/
 obj-$(CONFIG_MMI_INFO)		+= mmi_info/
 obj-$(CONFIG_MMI_ANNOTATE)	+= mmi_annotate/
+obj-$(CONFIG_KSU) += kernelsu/
