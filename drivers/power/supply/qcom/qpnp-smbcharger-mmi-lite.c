@@ -424,7 +424,6 @@ enum wake_reason {
 #define MMI_WEAK_ICL_VOTER	"MMI_WEAK_ICL_VOTER"
 #define SW_AICL_ICL_VOTER	"SW_AICL_ICL_VOTER"
 #define CHG_SUSPEND_WORKAROUND_ICL_VOTER "CHG_SUSPEND_WORKAROUND_ICL_VOTER"
-#define SHUTDOWN_WORKAROUND_ICL_VOTER "SHUTDOWN_WORKAROUND_ICL_VOTER"
 
 /* USB SUSPEND VOTERS */
 /* userspace has suspended charging altogether */
@@ -473,8 +472,6 @@ enum wake_reason {
 #define DEFAULT_CONFIG_HW_AICL_VOTER	"DEFAULT_CONFIG_HW_AICL_VOTER"
 /* Varb workaround voter */
 #define VARB_WORKAROUND_VOTER		"VARB_WORKAROUND_VOTER"
-/* SHUTDOWN workaround voter */
-#define SHUTDOWN_WORKAROUND_VOTER	"SHUTDOWN_WORKAROUND_VOTER"
 
 /* hw_aicl_rerun_disable_voters */
 /* the results from enabling clients */
@@ -484,9 +481,6 @@ enum wake_reason {
 #define WEAK_CHARGER_HW_AICL_VOTER	"WEAK_CHARGER_HW_AICL_VOTER"
 
 /* aicl_short_deglitch_voters */
-/* Varb workaround voter */
-#define VARB_WORKAROUND_SHORT_DEGLITCH_VOTER		\
-					"VARB_WRKARND_SHORT_DEGLITCH_VOTER"
 /* QC 2.0 */
 #define HVDCP_SHORT_DEGLITCH_VOTER	"HVDCP_SHORT_DEGLITCH_VOTER"
 /* Hvdcp enable voters*/
@@ -8131,111 +8125,6 @@ static int smbchg_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static void smbchg_shutdown(struct platform_device *pdev)
-{
-	struct smbchg_chip *chip = dev_get_drvdata(&pdev->dev);
-	int rc;
-
-	if (!(chip->wa_flags & SMBCHG_RESTART_WA))
-		return;
-
-	if (!is_hvdcp_present(chip))
-		return;
-
-	pr_smb(PR_MISC, "Reducing to 500mA\n");
-	rc = vote(chip->usb_icl_votable, SHUTDOWN_WORKAROUND_ICL_VOTER, true,
-			500);
-	if (rc < 0)
-		pr_err("Couldn't vote 500mA ICL\n");
-
-	pr_smb(PR_MISC, "Disable all interrupts\n");
-	disable_irq(chip->aicl_done_irq);
-	disable_irq(chip->batt_cold_irq);
-	disable_irq(chip->batt_cool_irq);
-	disable_irq(chip->batt_hot_irq);
-	disable_irq(chip->batt_missing_irq);
-	disable_irq(chip->batt_warm_irq);
-	disable_irq(chip->chg_error_irq);
-	disable_irq(chip->chg_hot_irq);
-	disable_irq(chip->chg_term_irq);
-	disable_irq(chip->dcin_uv_irq);
-	disable_irq(chip->fastchg_irq);
-	disable_irq(chip->otg_fail_irq);
-	disable_irq(chip->otg_oc_irq);
-	disable_irq(chip->power_ok_irq);
-	disable_irq(chip->recharge_irq);
-	disable_irq(chip->taper_irq);
-	disable_irq(chip->usbid_change_irq);
-	disable_irq(chip->usbin_ov_irq);
-	disable_irq(chip->vbat_low_irq);
-	disable_irq(chip->wdog_timeout_irq);
-
-	/* remove all votes for short deglitch */
-	vote(chip->aicl_deglitch_short_votable,
-			VARB_WORKAROUND_SHORT_DEGLITCH_VOTER, false, 0);
-	vote(chip->aicl_deglitch_short_votable,
-			HVDCP_SHORT_DEGLITCH_VOTER, false, 0);
-
-	/* vote to ensure AICL rerun is enabled */
-	rc = vote(chip->hw_aicl_rerun_enable_indirect_votable,
-			SHUTDOWN_WORKAROUND_VOTER, true, 0);
-	if (rc < 0)
-		pr_err("Couldn't vote to enable indirect AICL rerun\n");
-	rc = vote(chip->hw_aicl_rerun_disable_votable,
-		WEAK_CHARGER_HW_AICL_VOTER, false, 0);
-	if (rc < 0)
-		pr_err("Couldn't vote to enable AICL rerun\n");
-
-	/* switch to 5V HVDCP */
-	pr_smb(PR_MISC, "Switch to 5V HVDCP\n");
-	rc = smbchg_sec_masked_write(chip, chip->usb_chgpth_base + CHGPTH_CFG,
-				HVDCP_ADAPTER_SEL_MASK, HVDCP_5V);
-	if (rc < 0) {
-		pr_err("Couldn't configure HVDCP 5V rc=%d\n", rc);
-		return;
-	}
-
-	pr_smb(PR_MISC, "Wait 500mS to lower to 5V\n");
-	/* wait for HVDCP to lower to 5V */
-	msleep(500);
-	/*
-	 * Check if the same hvdcp session is in progress. src_det should be
-	 * high and that we are still in 5V hvdcp
-	 */
-	if (!is_src_detect_high(chip)) {
-		pr_smb(PR_MISC, "src det low after 500mS sleep\n");
-		return;
-	}
-
-	/* disable HVDCP */
-	pr_smb(PR_MISC, "Disable HVDCP\n");
-	rc = vote(chip->hvdcp_enable_votable, HVDCP_PMIC_VOTER, true, 0);
-	if (rc < 0)
-		pr_err("Couldn't disable HVDCP rc=%d\n", rc);
-
-	chip->hvdcp_3_det_ignore_uv = true;
-	/* fake a removal */
-	pr_smb(PR_MISC, "Faking Removal\n");
-	rc = fake_insertion_removal(chip, false);
-	if (rc < 0)
-		pr_err("Couldn't fake removal HVDCP Removed rc=%d\n", rc);
-
-	/* fake an insertion */
-	pr_smb(PR_MISC, "Faking Insertion\n");
-	rc = fake_insertion_removal(chip, true);
-	if (rc < 0)
-		pr_err("Couldn't fake insertion rc=%d\n", rc);
-
-	disable_irq(chip->src_detect_irq);
-	disable_irq(chip->usbin_uv_irq);
-
-	pr_smb(PR_MISC, "Wait 1S to settle\n");
-	msleep(1000);
-	chip->hvdcp_3_det_ignore_uv = false;
-
-	pr_smb(PR_STATUS, "wrote power off configurations\n");
-}
-
 static const struct dev_pm_ops smbchg_pm_ops = {
 };
 
@@ -8250,7 +8139,6 @@ static struct platform_driver smbchg_driver = {
 	},
 	.probe		= smbchg_probe,
 	.remove		= smbchg_remove,
-	.shutdown	= smbchg_shutdown,
 };
 
 static int __init smbchg_init(void)
