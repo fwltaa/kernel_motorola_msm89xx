@@ -60,19 +60,6 @@ struct smbchg_regulator {
 	struct regulator_dev	*rdev;
 };
 
-struct parallel_usb_cfg {
-	struct power_supply		*psy;
-	int				min_current_thr_ma;
-	int				min_9v_current_thr_ma;
-	int				allowed_lowering_ma;
-	int				current_max_ma;
-	bool				avail;
-	struct mutex			lock;
-	int				initial_aicl_ma;
-	ktime_t				last_disabled;
-	bool				enabled_once;
-};
-
 struct ilim_entry {
 	int vmin_uv;
 	int vmax_uv;
@@ -138,7 +125,6 @@ struct smbchg_chip {
 	/* configuration parameters */
 	int				iterm_ma;
 	int				usb_max_current_ma;
-	int				typec_current_ma;
 	int				dc_max_current_ma;
 	int				dc_target_current_ma;
 	int				cfg_fastchg_current_ma;
@@ -165,8 +151,6 @@ struct smbchg_chip {
 	bool				cfg_chg_led_sw_ctrl;
 	bool				vbat_above_headroom;
 	bool				force_aicl_rerun;
-	bool				hvdcp3_supported;
-	bool				allow_hvdcp3_detection;
 	bool				restricted_charging;
 	bool				skip_usb_suspend_for_fake_battery;
 	bool				hvdcp_not_supported;
@@ -185,8 +169,6 @@ struct smbchg_chip {
 	bool				factory_mode;
 	bool				is_factory_image;
 	u8				original_usbin_allowance;
-	struct parallel_usb_cfg		parallel;
-	struct delayed_work		parallel_en_work;
 	struct dentry			*debug_root;
 	struct smbchg_version_tables	tables;
 
@@ -200,7 +182,6 @@ struct smbchg_chip {
 	int				n_vbat_samples;
 
 	/* status variables */
-	int				max_pulse_allowed;
 	int				wake_reasons;
 	int				previous_soc;
 	int				usb_online;
@@ -217,15 +198,12 @@ struct smbchg_chip {
 	const char			*battery_type;
 	enum power_supply_type		usb_supply_type;
 	bool				very_weak_charger;
-	bool				parallel_charger_detected;
 	bool				chg_otg_enabled;
 	bool				flash_triggered;
 	bool				flash_active;
 	bool				icl_disabled;
 	u32				wa_flags;
 	int				usb_icl_delta;
-	bool				typec_dfp;
-	unsigned int			usb_current_max;
 	unsigned int			usb_health;
 
 	/* jeita and temperature */
@@ -306,7 +284,6 @@ struct smbchg_chip {
 	int				aicl_done_irq;
 	int				usbid_change_irq;
 	int				chg_error_irq;
-	bool				enable_aicl_wake;
 
 	/* psy */
 	struct power_supply_desc	usb_psy_d;
@@ -316,7 +293,6 @@ struct smbchg_chip {
 	struct power_supply_desc	dc_psy_d;
 	struct power_supply		*dc_psy;
 	struct power_supply		*bms_psy;
-	struct power_supply		*typec_psy;
 	int				dc_psy_type;
 	const char			*bms_psy_name;
 	const char			*battery_psy_name;
@@ -342,7 +318,6 @@ struct smbchg_chip {
 	struct completion		src_det_raised;
 	struct completion		usbin_uv_lowered;
 	struct completion		usbin_uv_raised;
-	int				pulse_cnt;
 	struct led_classdev		led_cdev;
 	bool				skip_usb_notification;
 	struct iio_channel		*vchg_vadc_chan;
@@ -399,14 +374,11 @@ enum print_reason {
 	PR_PM		= BIT(4),
 	PR_MISC		= BIT(5),
 	PR_WIPOWER	= BIT(6),
-	PR_TYPEC	= BIT(7),
 };
 
 enum wake_reason {
-	PM_PARALLEL_CHECK = BIT(0),
 	PM_REASON_VFLOAT_ADJUST = BIT(1),
 	PM_ESR_PULSE = BIT(2),
-	PM_PARALLEL_TAPER = BIT(3),
 	PM_DETECT_HVDCP = BIT(4),
 	PM_HEARTBEAT = BIT(5),
 };
@@ -419,9 +391,6 @@ enum wake_reason {
  */
 #define HYSTERISIS_DEGC		2
 #define HYST_STEP_MV		50
-#define STEPCHG_MAX_FV_COMP	60
-#define STEPCHG_FULL_FV_COMP	100
-#define STEPCHG_CURR_ADJ	200
 #define DEMO_MODE_VOLTAGE	4000
 #define DEMO_MODE_HYS_SOC	5
 #define HEARTBEAT_DELAY_MS	60000
@@ -520,7 +489,6 @@ enum wake_reason {
 /* Hvdcp enable voters*/
 #define HVDCP_PMIC_VOTER	"HVDCP_PMIC_VOTER"
 #define HVDCP_OTG_VOTER		"HVDCP_OTG_VOTER"
-#define HVDCP_PULSING_VOTER	"HVDCP_PULSING_VOTER"
 
 /* MMI policy helpers (defined in the MMI section before hw_init) */
 static int rerun_apsd(struct smbchg_chip *chip);
@@ -537,32 +505,9 @@ module_param_named(
 	debug_mask, smbchg_debug_mask, int, 00600
 );
 
-static int smbchg_parallel_en = 1;
-module_param_named(
-	parallel_en, smbchg_parallel_en, int, 00600
-);
-
-static int smbchg_main_chg_fcc_percent = 50;
-module_param_named(
-	main_chg_fcc_percent, smbchg_main_chg_fcc_percent,
-	int, 00600
-);
-
-static int smbchg_main_chg_icl_percent = 60;
-module_param_named(
-	main_chg_icl_percent, smbchg_main_chg_icl_percent,
-	int, 00600
-);
-
 static int smbchg_default_hvdcp_icl_ma = 1800;
 module_param_named(
 	default_hvdcp_icl_ma, smbchg_default_hvdcp_icl_ma,
-	int, 00600
-);
-
-static int smbchg_default_hvdcp3_icl_ma = 3000;
-module_param_named(
-	default_hvdcp3_icl_ma, smbchg_default_hvdcp3_icl_ma,
 	int, 00600
 );
 
@@ -849,13 +794,6 @@ static bool is_otg_present(struct smbchg_chip *chip)
 	return is_otg_present_schg(chip);
 }
 
-#define USBIN_9V			BIT(5)
-#define USBIN_UNREG			BIT(4)
-#define USBIN_LV			BIT(3)
-#define DCIN_9V				BIT(2)
-#define DCIN_UNREG			BIT(1)
-#define DCIN_LV				BIT(0)
-#define INPUT_STS			0x0D
 #define DCIN_UV_BIT			BIT(0)
 #define DCIN_OV_BIT			BIT(1)
 static bool is_dc_present(struct smbchg_chip *chip)
@@ -967,7 +905,6 @@ static void read_usb_type(struct smbchg_chip *chip, char **usb_type_name,
 }
 
 #define CHGR_STS			0x0E
-#define BATT_LESS_THAN_2V		BIT(4)
 #define CHG_HOLD_OFF_BIT		BIT(3)
 #define CHG_TYPE_MASK			SMB_MASK(2, 1)
 #define CHG_TYPE_SHIFT			1
@@ -976,7 +913,6 @@ static void read_usb_type(struct smbchg_chip *chip, char **usb_type_name,
 #define BATT_FAST_CHG_VAL		0x2
 #define BATT_TAPER_CHG_VAL		0x3
 #define CHG_INHIBIT_BIT			BIT(1)
-#define BAT_TCC_REACHED_BIT		BIT(7)
 static int get_prop_batt_status(struct smbchg_chip *chip)
 {
 	int rc, status = POWER_SUPPLY_STATUS_DISCHARGING;
@@ -984,7 +920,7 @@ static int get_prop_batt_status(struct smbchg_chip *chip)
 	bool charger_present, chg_inhibit;
 	int batt_soc;
 
-	charger_present = is_usb_present(chip) | is_dc_present(chip) |
+	charger_present = is_usb_present(chip) || is_dc_present(chip) ||
 			  chip->hvdcp_3_det_ignore_uv;
 	if (!charger_present)
 		return POWER_SUPPLY_STATUS_DISCHARGING;
@@ -1258,39 +1194,6 @@ static int get_prop_batt_health(struct smbchg_chip *chip)
 		return POWER_SUPPLY_HEALTH_COOL;
 	else
 		return POWER_SUPPLY_HEALTH_GOOD;
-}
-
-static void get_property_from_typec(struct smbchg_chip *chip,
-				enum power_supply_property property,
-				union power_supply_propval *prop)
-{
-	int rc;
-
-	rc = power_supply_get_property(chip->typec_psy,
-			property, prop);
-	if (rc)
-		pr_smb(PR_TYPEC,
-			"typec psy doesn't support reading prop %d rc = %d\n",
-			property, rc);
-}
-
-static void update_typec_status(struct smbchg_chip *chip)
-{
-	union power_supply_propval type = {0, };
-	union power_supply_propval capability = {0, };
-
-	get_property_from_typec(chip, POWER_SUPPLY_PROP_TYPE, &type);
-	if (type.intval != POWER_SUPPLY_TYPE_UNKNOWN) {
-		get_property_from_typec(chip,
-				POWER_SUPPLY_PROP_CURRENT_CAPABILITY,
-				&capability);
-		chip->typec_current_ma = capability.intval;
-		pr_smb(PR_TYPEC, "SMB Type-C mode = %d, current=%d\n",
-				type.intval, capability.intval);
-	} else {
-		pr_smb(PR_TYPEC,
-			"typec detection not completed continuing with USB update\n");
-	}
 }
 
 /*
@@ -1654,18 +1557,6 @@ static int smbchg_set_aicl_rerun_period_s(struct smbchg_chip *chip,
 			mask, reg);
 }
 
-static struct power_supply *get_parallel_psy(struct smbchg_chip *chip)
-{
-	if (!chip->parallel.avail)
-		return NULL;
-	if (chip->parallel.psy)
-		return chip->parallel.psy;
-	chip->parallel.psy = power_supply_get_by_name("usb-parallel");
-	if (!chip->parallel.psy)
-		pr_smb(PR_STATUS, "parallel charger not found\n");
-	return chip->parallel.psy;
-}
-
 static int smbchg_request_dpdm(struct smbchg_chip *chip, bool enable)
 {
 	int rc = 0;
@@ -1942,33 +1833,7 @@ out:
 
 #define USBIN_HVDCP_STS				0x0C
 #define USBIN_HVDCP_SEL_BIT			BIT(4)
-#define USBIN_HVDCP_SEL_9V_BIT			BIT(1)
-#define SCHG_LITE_USBIN_HVDCP_SEL_9V_BIT	BIT(2)
 #define SCHG_LITE_USBIN_HVDCP_SEL_BIT		BIT(0)
-static int smbchg_get_min_parallel_current_ma(struct smbchg_chip *chip)
-{
-	int rc;
-	u8 reg, hvdcp_sel, hvdcp_sel_9v;
-
-	rc = smbchg_read(chip, &reg,
-			chip->usb_chgpth_base + USBIN_HVDCP_STS, 1);
-	if (rc < 0) {
-		dev_err(chip->dev, "Couldn't read usb status rc = %d\n", rc);
-		return 0;
-	}
-	if (chip->schg_version == QPNP_SCHG_LITE) {
-		hvdcp_sel = SCHG_LITE_USBIN_HVDCP_SEL_BIT;
-		hvdcp_sel_9v = SCHG_LITE_USBIN_HVDCP_SEL_9V_BIT;
-	} else {
-		hvdcp_sel = USBIN_HVDCP_SEL_BIT;
-		hvdcp_sel_9v = USBIN_HVDCP_SEL_9V_BIT;
-	}
-
-	if ((reg & hvdcp_sel) && (reg & hvdcp_sel_9v))
-		return chip->parallel.min_9v_current_thr_ma;
-	return chip->parallel.min_current_thr_ma;
-}
-
 static bool is_hvdcp_present(struct smbchg_chip *chip)
 {
 	int rc;
@@ -2052,9 +1917,6 @@ static int smbchg_set_fastchg_current_raw(struct smbchg_chip *chip,
 #define AICL_STS_BIT			BIT(5)
 #define USBIN_SUSPEND_STS_BIT		BIT(3)
 #define USBIN_ACTIVE_PWR_SRC_BIT	BIT(1)
-#define DCIN_ACTIVE_PWR_SRC_BIT		BIT(0)
-#define PARALLEL_REENABLE_TIMER_MS	1000
-#define PARALLEL_CHG_THRESHOLD_CURRENT	1800
 static bool smbchg_is_usbin_active_pwr_src(struct smbchg_chip *chip)
 {
 	int rc;
@@ -2069,35 +1931,6 @@ static bool smbchg_is_usbin_active_pwr_src(struct smbchg_chip *chip)
 
 	return !(reg & USBIN_SUSPEND_STS_BIT)
 		&& (reg & USBIN_ACTIVE_PWR_SRC_BIT);
-}
-
-static void smbchg_detect_parallel_charger(struct smbchg_chip *chip)
-{
-	int rc;
-	struct power_supply *parallel_psy = get_parallel_psy(chip);
-	union power_supply_propval pval = {0, };
-
-	if (parallel_psy) {
-		pval.intval = true;
-		rc = power_supply_set_property(parallel_psy,
-				POWER_SUPPLY_PROP_PRESENT, &pval);
-		chip->parallel_charger_detected = rc ? false : true;
-		if (rc)
-			pr_debug("parallel-charger absent rc=%d\n", rc);
-	}
-}
-
-static int smbchg_parallel_usb_charging_en(struct smbchg_chip *chip, bool en)
-{
-	struct power_supply *parallel_psy = get_parallel_psy(chip);
-	union power_supply_propval pval = {0, };
-
-	if (!parallel_psy || !chip->parallel_charger_detected)
-		return 0;
-
-	pval.intval = en;
-	return power_supply_set_property(parallel_psy,
-		POWER_SUPPLY_PROP_CHARGING_ENABLED, &pval);
 }
 
 #define ESR_PULSE_CURRENT_DELTA_MA	200
@@ -2120,8 +1953,7 @@ static int smbchg_sw_esr_pulse_en(struct smbchg_chip *chip, bool en)
 		pr_err("Couldn't Vote FCC en = %d rc = %d\n", en, rc);
 		return rc;
 	}
-	rc = smbchg_parallel_usb_charging_en(chip, !en);
-	return rc;
+	return 0;
 }
 
 #define USB_AICL_CFG				0xF3
@@ -2182,403 +2014,6 @@ static int smbchg_get_aicl_level_ma(struct smbchg_chip *chip)
 	return chip->tables.usb_ilim_ma_table[reg];
 }
 
-static void smbchg_parallel_usb_disable(struct smbchg_chip *chip)
-{
-	struct power_supply *parallel_psy = get_parallel_psy(chip);
-	union power_supply_propval pval = {0, };
-	int fcc_ma, usb_icl_ma;
-
-	if (!parallel_psy || !chip->parallel_charger_detected)
-		return;
-	pr_smb(PR_STATUS, "disabling parallel charger\n");
-	chip->parallel.last_disabled = ktime_get_boottime();
-	taper_irq_en(chip, false);
-	chip->parallel.initial_aicl_ma = 0;
-	chip->parallel.current_max_ma = 0;
-	pval.intval = SUSPEND_CURRENT_MA * 1000;
-	power_supply_set_property(parallel_psy, POWER_SUPPLY_PROP_CURRENT_MAX,
-					&pval);
-
-	pval.intval = false;
-	power_supply_set_property(parallel_psy, POWER_SUPPLY_PROP_PRESENT,
-					&pval);
-
-	fcc_ma = get_effective_result_locked(chip->fcc_votable);
-	usb_icl_ma = get_effective_result_locked(chip->usb_icl_votable);
-	if (fcc_ma < 0)
-		pr_err("no voters for fcc, skip it\n");
-	else
-		smbchg_set_fastchg_current_raw(chip, fcc_ma);
-
-	if (usb_icl_ma < 0)
-		pr_err("no voters for usb_icl, skip it\n");
-	else
-		smbchg_set_usb_current_max(chip, usb_icl_ma);
-
-	smbchg_rerun_aicl(chip);
-}
-
-#define PARALLEL_TAPER_MAX_TRIES		3
-#define PARALLEL_FCC_PERCENT_REDUCTION		75
-#define MINIMUM_PARALLEL_FCC_MA			500
-#define CHG_ERROR_BIT		BIT(0)
-#define BAT_TAPER_MODE_BIT	BIT(6)
-static void smbchg_parallel_usb_taper(struct smbchg_chip *chip)
-{
-	struct power_supply *parallel_psy = get_parallel_psy(chip);
-	union power_supply_propval pval = {0, };
-	int parallel_fcc_ma, tries = 0;
-	u8 reg = 0;
-
-	smbchg_detect_parallel_charger(chip);
-	if (!chip->parallel_charger_detected)
-		return;
-
-	smbchg_stay_awake(chip, PM_PARALLEL_TAPER);
-try_again:
-	mutex_lock(&chip->parallel.lock);
-	if (chip->parallel.current_max_ma == 0) {
-		pr_smb(PR_STATUS, "Not parallel charging, skipping\n");
-		goto done;
-	}
-	power_supply_get_property(parallel_psy,
-			POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX, &pval);
-	tries += 1;
-	parallel_fcc_ma = pval.intval / 1000;
-	pr_smb(PR_STATUS, "try #%d parallel charger fcc = %d\n",
-			tries, parallel_fcc_ma);
-	if (parallel_fcc_ma < MINIMUM_PARALLEL_FCC_MA
-				|| tries > PARALLEL_TAPER_MAX_TRIES) {
-		smbchg_parallel_usb_disable(chip);
-		goto done;
-	}
-	pval.intval = ((parallel_fcc_ma
-			* PARALLEL_FCC_PERCENT_REDUCTION) / 100);
-	pr_smb(PR_STATUS, "reducing FCC of parallel charger to %d\n",
-		pval.intval);
-	/* Change it to uA */
-	pval.intval *= 1000;
-	power_supply_set_property(parallel_psy,
-			POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX, &pval);
-	/*
-	 * sleep here for 100 ms in order to make sure the charger has a chance
-	 * to go back into constant current charging
-	 */
-	mutex_unlock(&chip->parallel.lock);
-	msleep(100);
-
-	mutex_lock(&chip->parallel.lock);
-	if (chip->parallel.current_max_ma == 0) {
-		pr_smb(PR_STATUS, "Not parallel charging, skipping\n");
-		goto done;
-	}
-	smbchg_read(chip, &reg, chip->chgr_base + RT_STS, 1);
-	if (reg & BAT_TAPER_MODE_BIT) {
-		mutex_unlock(&chip->parallel.lock);
-		goto try_again;
-	}
-	taper_irq_en(chip, true);
-done:
-	mutex_unlock(&chip->parallel.lock);
-	smbchg_relax(chip, PM_PARALLEL_TAPER);
-}
-
-static void smbchg_parallel_usb_enable(struct smbchg_chip *chip,
-		int total_current_ma)
-{
-	struct power_supply *parallel_psy = get_parallel_psy(chip);
-	union power_supply_propval pval = {0, };
-	int new_parallel_cl_ma, set_parallel_cl_ma, new_pmi_cl_ma, rc;
-	int current_table_index, target_icl_ma;
-	int fcc_ma, main_fastchg_current_ma;
-	int target_parallel_fcc_ma, supplied_parallel_fcc_ma;
-	int parallel_chg_fcc_percent;
-
-	if (!parallel_psy || !chip->parallel_charger_detected)
-		return;
-
-	pr_smb(PR_STATUS, "Attempting to enable parallel charger\n");
-	pval.intval = chip->vfloat_mv + 50;
-	rc = power_supply_set_property(parallel_psy,
-			POWER_SUPPLY_PROP_VOLTAGE_MAX, &pval);
-	if (rc < 0) {
-		dev_err(chip->dev,
-			"Couldn't set Vflt on parallel psy rc: %d\n", rc);
-		return;
-	}
-	/* Set USB ICL */
-	target_icl_ma = get_effective_result_locked(chip->usb_icl_votable);
-	if (target_icl_ma < 0) {
-		pr_err("no voters for usb_icl, skip it\n");
-		return;
-	}
-	new_parallel_cl_ma = total_current_ma
-			* (100 - smbchg_main_chg_icl_percent) / 100;
-	taper_irq_en(chip, true);
-
-	pval.intval = true;
-	power_supply_set_property(parallel_psy, POWER_SUPPLY_PROP_PRESENT,
-			&pval);
-
-	pval.intval = new_parallel_cl_ma * 1000;
-	power_supply_set_property(parallel_psy, POWER_SUPPLY_PROP_CURRENT_MAX,
-			&pval);
-
-	/* read back the real amount of current we are getting */
-	power_supply_get_property(parallel_psy,
-			POWER_SUPPLY_PROP_CURRENT_MAX, &pval);
-	set_parallel_cl_ma = pval.intval / 1000;
-	chip->parallel.current_max_ma = new_parallel_cl_ma;
-	pr_smb(PR_MISC, "Requested ICL = %d from parallel, got %d\n",
-		new_parallel_cl_ma, set_parallel_cl_ma);
-	new_pmi_cl_ma = max(0, target_icl_ma - set_parallel_cl_ma);
-	pr_smb(PR_STATUS, "New Total USB current = %d[%d, %d]\n",
-		total_current_ma, new_pmi_cl_ma,
-		set_parallel_cl_ma);
-	smbchg_set_usb_current_max(chip, new_pmi_cl_ma);
-
-	/* begin splitting the fast charge current */
-	fcc_ma = get_effective_result_locked(chip->fcc_votable);
-	if (fcc_ma < 0) {
-		pr_err("no voters for fcc, skip it\n");
-		return;
-	}
-	parallel_chg_fcc_percent = 100 - smbchg_main_chg_fcc_percent;
-	target_parallel_fcc_ma = (fcc_ma * parallel_chg_fcc_percent) / 100;
-	pval.intval = target_parallel_fcc_ma * 1000;
-	power_supply_set_property(parallel_psy,
-			POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX, &pval);
-	/* check how much actual current is supplied by the parallel charger */
-	power_supply_get_property(parallel_psy,
-			POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX, &pval);
-	supplied_parallel_fcc_ma = pval.intval / 1000;
-	pr_smb(PR_MISC, "Requested FCC = %d from parallel, got %d\n",
-		target_parallel_fcc_ma, supplied_parallel_fcc_ma);
-
-	/* then for the main charger, use the left over FCC */
-	current_table_index = find_smaller_in_array(
-			chip->tables.usb_ilim_ma_table,
-			fcc_ma - supplied_parallel_fcc_ma,
-			chip->tables.usb_ilim_ma_len);
-	main_fastchg_current_ma =
-		chip->tables.usb_ilim_ma_table[current_table_index];
-	smbchg_set_fastchg_current_raw(chip, main_fastchg_current_ma);
-	pr_smb(PR_STATUS, "FCC = %d[%d, %d]\n", fcc_ma, main_fastchg_current_ma,
-					supplied_parallel_fcc_ma);
-
-	chip->parallel.enabled_once = true;
-}
-
-static bool smbchg_is_parallel_usb_ok(struct smbchg_chip *chip,
-		int *ret_total_current_ma)
-{
-	struct power_supply *parallel_psy = get_parallel_psy(chip);
-	union power_supply_propval pval = {0, };
-	int min_current_thr_ma, rc, type;
-	int total_current_ma, current_limit_ma, parallel_cl_ma;
-	ktime_t kt_since_last_disable;
-	u8 reg;
-	int fcc_ma = get_effective_result_locked(chip->fcc_votable);
-	const char *fcc_voter
-		= get_effective_client_locked(chip->fcc_votable);
-	int usb_icl_ma = get_effective_result_locked(chip->usb_icl_votable);
-
-	if (!parallel_psy || !smbchg_parallel_en
-			|| !chip->parallel_charger_detected) {
-		pr_smb(PR_STATUS, "Parallel charging not enabled\n");
-		return false;
-	}
-
-	if (fcc_ma < 0) {
-		pr_err("no voters for fcc! Can't enable parallel\n");
-		return false;
-	}
-	if (usb_icl_ma < 0) {
-		pr_err("no voters for usb_icl, Can't enable parallel\n");
-		return false;
-	}
-
-	kt_since_last_disable = ktime_sub(ktime_get_boottime(),
-					chip->parallel.last_disabled);
-	if (chip->parallel.current_max_ma == 0
-		&& chip->parallel.enabled_once
-		&& ktime_to_ms(kt_since_last_disable)
-			< PARALLEL_REENABLE_TIMER_MS) {
-		pr_smb(PR_STATUS, "Only been %lld since disable, skipping\n",
-				ktime_to_ms(kt_since_last_disable));
-		return false;
-	}
-
-	/*
-	 * If the battery is not present, try not to change parallel charging
-	 * from OFF to ON or from ON to OFF, as it could cause the device to
-	 * brown out in the instant that the USB settings are changed.
-	 *
-	 * Only allow parallel charging check to report false (thereby turnin
-	 * off parallel charging) if the battery is still there, or if parallel
-	 * charging is disabled in the first place.
-	 */
-	if (get_prop_charge_type(chip) != POWER_SUPPLY_CHARGE_TYPE_FAST
-			&& (get_prop_batt_present(chip)
-				|| chip->parallel.current_max_ma == 0)) {
-		pr_smb(PR_STATUS, "Not in fast charge, skipping\n");
-		return false;
-	}
-
-	if (get_prop_batt_health(chip) != POWER_SUPPLY_HEALTH_GOOD) {
-		pr_smb(PR_STATUS, "JEITA active, skipping\n");
-		return false;
-	}
-
-	rc = smbchg_read(chip, &reg, chip->misc_base + IDEV_STS, 1);
-	if (rc < 0) {
-		dev_err(chip->dev, "Couldn't read status 5 rc = %d\n", rc);
-		return false;
-	}
-
-	type = get_type(reg);
-	if (get_usb_supply_type(type) == POWER_SUPPLY_TYPE_USB_CDP) {
-		pr_smb(PR_STATUS, "CDP adapter, skipping\n");
-		return false;
-	}
-
-	if (get_usb_supply_type(type) == POWER_SUPPLY_TYPE_USB) {
-		pr_smb(PR_STATUS, "SDP adapter, skipping\n");
-		return false;
-	}
-
-	/*
-	 * If USBIN is suspended or not the active power source, do not enable
-	 * parallel charging. The device may be charging off of DCIN.
-	 */
-	if (!smbchg_is_usbin_active_pwr_src(chip)) {
-		pr_smb(PR_STATUS, "USB not active power source: %02x\n", reg);
-		return false;
-	}
-
-	min_current_thr_ma = smbchg_get_min_parallel_current_ma(chip);
-	if (min_current_thr_ma <= 0) {
-		pr_smb(PR_STATUS, "parallel charger unavailable for thr: %d\n",
-				min_current_thr_ma);
-		return false;
-	}
-
-	if (usb_icl_ma < min_current_thr_ma) {
-		pr_smb(PR_STATUS, "Weak USB chg skip enable: %d < %d\n",
-			usb_icl_ma, min_current_thr_ma);
-		return false;
-	}
-
-	if (!fcc_voter)
-		return false;
-	/*
-	 * Suspend the parallel charger if the charging current is < 1800 mA
-	 * and is not because of an ESR pulse.
-	 */
-	if ((strcmp(fcc_voter, ESR_PULSE_FCC_VOTER) == 0)
-			&& fcc_ma < PARALLEL_CHG_THRESHOLD_CURRENT) {
-		pr_smb(PR_STATUS, "FCC %d lower than %d\n",
-			fcc_ma,
-			PARALLEL_CHG_THRESHOLD_CURRENT);
-		return false;
-	}
-
-	current_limit_ma = smbchg_get_aicl_level_ma(chip);
-	if (current_limit_ma <= 0)
-		return false;
-
-	if (chip->parallel.initial_aicl_ma == 0) {
-		if (current_limit_ma < min_current_thr_ma) {
-			pr_smb(PR_STATUS, "Initial AICL very low: %d < %d\n",
-				current_limit_ma, min_current_thr_ma);
-			return false;
-		}
-		chip->parallel.initial_aicl_ma = current_limit_ma;
-	}
-
-	power_supply_get_property(parallel_psy,
-			POWER_SUPPLY_PROP_CURRENT_MAX, &pval);
-	parallel_cl_ma = pval.intval / 1000;
-	/*
-	 * Read back the real amount of current we are getting
-	 * Treat 2mA as 0 because that is the suspend current setting
-	 */
-	if (parallel_cl_ma <= SUSPEND_CURRENT_MA)
-		parallel_cl_ma = 0;
-
-	/*
-	 * Set the parallel charge path's input current limit (ICL)
-	 * to the total current / 2
-	 */
-	total_current_ma = min(current_limit_ma + parallel_cl_ma, usb_icl_ma);
-
-	if (total_current_ma < chip->parallel.initial_aicl_ma
-			- chip->parallel.allowed_lowering_ma) {
-		pr_smb(PR_STATUS,
-			"Total current reduced a lot: %d (%d + %d) < %d - %d\n",
-			total_current_ma,
-			current_limit_ma, parallel_cl_ma,
-			chip->parallel.initial_aicl_ma,
-			chip->parallel.allowed_lowering_ma);
-		return false;
-	}
-
-	*ret_total_current_ma = total_current_ma;
-	return true;
-}
-
-#define PARALLEL_CHARGER_EN_DELAY_MS	500
-static void smbchg_parallel_usb_en_work(struct work_struct *work)
-{
-	struct smbchg_chip *chip = container_of(work,
-				struct smbchg_chip,
-				parallel_en_work.work);
-	int previous_aicl_ma, total_current_ma, aicl_ma;
-	bool in_progress;
-
-	/* do a check to see if the aicl is stable */
-	previous_aicl_ma = smbchg_get_aicl_level_ma(chip);
-	msleep(PARALLEL_CHARGER_EN_DELAY_MS);
-	aicl_ma = smbchg_get_aicl_level_ma(chip);
-	if (previous_aicl_ma == aicl_ma) {
-		pr_smb(PR_STATUS, "AICL at %d\n", aicl_ma);
-	} else {
-		pr_smb(PR_STATUS,
-			"AICL changed [%d -> %d], recheck %d ms\n",
-			previous_aicl_ma, aicl_ma,
-			PARALLEL_CHARGER_EN_DELAY_MS);
-		goto recheck;
-	}
-
-	mutex_lock(&chip->parallel.lock);
-	in_progress = (chip->parallel.current_max_ma != 0);
-	if (smbchg_is_parallel_usb_ok(chip, &total_current_ma)) {
-		smbchg_parallel_usb_enable(chip, total_current_ma);
-	} else {
-		if (in_progress) {
-			pr_smb(PR_STATUS, "parallel charging unavailable\n");
-			smbchg_parallel_usb_disable(chip);
-		}
-	}
-	mutex_unlock(&chip->parallel.lock);
-	smbchg_relax(chip, PM_PARALLEL_CHECK);
-	return;
-
-recheck:
-	schedule_delayed_work(&chip->parallel_en_work, 0);
-}
-
-static void smbchg_parallel_usb_check_ok(struct smbchg_chip *chip)
-{
-	struct power_supply *parallel_psy = get_parallel_psy(chip);
-
-	if (!parallel_psy || !chip->parallel_charger_detected)
-		return;
-
-	smbchg_stay_awake(chip, PM_PARALLEL_CHECK);
-	schedule_delayed_work(&chip->parallel_en_work, 0);
-}
-
 static int charging_suspend_vote_cb(struct votable *votable, void *data,
 						int suspend,
 						const char *client)
@@ -2617,12 +2052,6 @@ static int usb_suspend_vote_cb(struct votable *votable,
 	rc = smbchg_usb_suspend(chip, suspend);
 	if (rc < 0)
 		return rc;
-
-	if ((strcmp(client, THERMAL_EN_VOTER) == 0)
-		|| (strcmp(client, POWER_SUPPLY_EN_VOTER) == 0)
-		|| (strcmp(client, USER_EN_VOTER) == 0)
-		|| (strcmp(client, FAKE_BATTERY_EN_VOTER) == 0))
-		smbchg_parallel_usb_check_ok(chip);
 
 	return rc;
 }
@@ -2684,18 +2113,11 @@ static int set_fastchg_current_vote_cb(struct votable *votable,
 		return 0;
 	}
 
-	if (chip->parallel.current_max_ma == 0) {
-		rc = smbchg_set_fastchg_current_raw(chip, fcc_ma);
-		if (rc < 0) {
-			pr_err("Can't set FCC fcc_ma=%d rc=%d\n", fcc_ma, rc);
-			return rc;
-		}
+	rc = smbchg_set_fastchg_current_raw(chip, fcc_ma);
+	if (rc < 0) {
+		pr_err("Can't set FCC fcc_ma=%d rc=%d\n", fcc_ma, rc);
+		return rc;
 	}
-	/*
-	 * check if parallel charging can be enabled, and if enabled,
-	 * distribute the fcc
-	 */
-	smbchg_parallel_usb_check_ok(chip);
 	return 0;
 }
 
@@ -2753,16 +2175,10 @@ static int set_usb_current_limit_vote_cb(struct votable *votable,
 	if (!effective_id)
 		return 0;
 
-	/* disable parallel charging if HVDCP is voting for 300mA */
-	if (strcmp(effective_id, HVDCP_ICL_VOTER) == 0)
-		smbchg_parallel_usb_disable(chip);
-
-	if (chip->parallel.current_max_ma == 0) {
-		rc = smbchg_set_usb_current_max(chip, icl_ma);
-		if (rc) {
-			pr_err("Failed to set usb current max: %d\n", rc);
-			return rc;
-		}
+	rc = smbchg_set_usb_current_max(chip, icl_ma);
+	if (rc) {
+		pr_err("Failed to set usb current max: %d\n", rc);
+		return rc;
 	}
 
 	/* skip the aicl rerun if hvdcp icl voter is active */
@@ -2772,7 +2188,6 @@ static int set_usb_current_limit_vote_cb(struct votable *votable,
 	aicl_ma = smbchg_get_aicl_level_ma(chip);
 	if (icl_ma > aicl_ma)
 		smbchg_rerun_aicl(chip);
-	smbchg_parallel_usb_check_ok(chip);
 	return 0;
 }
 
@@ -3161,8 +2576,6 @@ static int smbchg_float_voltage_comp_set(struct smbchg_chip *chip, int code)
 #define VHIGH_RANGE_FLOAT_STEP_MV	20
 static int smbchg_float_voltage_set(struct smbchg_chip *chip, int vfloat_mv)
 {
-	struct power_supply *parallel_psy = get_parallel_psy(chip);
-	union power_supply_propval prop;
 	int rc, delta;
 	u8 temp;
 
@@ -3190,15 +2603,6 @@ static int smbchg_float_voltage_set(struct smbchg_chip *chip, int vfloat_mv)
 		temp = VHIGH_RANGE_FLOAT_MIN_VAL + delta
 				/ VHIGH_RANGE_FLOAT_STEP_MV;
 		vfloat_mv -= delta % VHIGH_RANGE_FLOAT_STEP_MV;
-	}
-
-	if (parallel_psy) {
-		prop.intval = vfloat_mv + 50;
-		rc = power_supply_set_property(parallel_psy,
-				POWER_SUPPLY_PROP_VOLTAGE_MAX, &prop);
-		if (rc)
-			dev_err(chip->dev, "Couldn't set float voltage on parallel psy rc: %d\n",
-				rc);
 	}
 
 	rc = smbchg_sec_masked_write(chip, chip->chgr_base + VFLOAT_CFG_REG,
@@ -3868,7 +3272,6 @@ struct regulator_ops smbchg_otg_reg_ops = {
 #define ADAPTER_ALLOWANCE_MASK		0x7
 #define USBIN_ADAPTER_9V		0x3
 #define USBIN_ADAPTER_5V_9V_CONT	0x2
-#define USBIN_ADAPTER_5V_UNREGULATED_9V	0x5
 static int smbchg_external_otg_regulator_enable(struct regulator_dev *rdev)
 {
 	int rc = 0;
@@ -4211,7 +3614,6 @@ module_param(vf_adjust_trim_steps_per_adjust, int, 0644);
 #define SCALE_SHIFT			4
 #define VF_TRIM_OFFSET_MASK		SMB_MASK(3, 0)
 #define VF_STEP_SIZE_MV			10
-#define SCALE_LSB_MV			17
 static int smbchg_trim_add_steps(int prev_trim, int delta_steps)
 {
 	int scale_steps;
@@ -4340,12 +3742,11 @@ static void smbchg_vfloat_adjust_work(struct work_struct *work)
 	smbchg_stay_awake(chip, PM_REASON_VFLOAT_ADJUST);
 	taper = (get_prop_charge_type(chip)
 		== POWER_SUPPLY_CHARGE_TYPE_TAPER);
-	enable = taper && (chip->parallel.current_max_ma == 0);
+	enable = taper;
 
 	if (!enable) {
 		pr_smb(PR_MISC,
-			"Stopping vfloat adj taper=%d parallel_ma = %d\n",
-			taper, chip->parallel.current_max_ma);
+			"Stopping vfloat adj taper=%d\n", taper);
 		goto stop;
 	}
 
@@ -4487,14 +3888,7 @@ static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 	if (type != POWER_SUPPLY_TYPE_UNKNOWN)
 		chip->usb_supply_type = type;
 
-	/*
-	 * Type-C only supports STD(900), MEDIUM(1500) and HIGH(3000) current
-	 * modes, skip all BC 1.2 current if external typec is supported.
-	 * Note: for SDP supporting current based on USB notifications.
-	 */
-	if (chip->typec_psy && (type != POWER_SUPPLY_TYPE_USB))
-		current_limit_ma = chip->typec_current_ma;
-	else if (type == POWER_SUPPLY_TYPE_USB)
+	if (type == POWER_SUPPLY_TYPE_USB)
 		current_limit_ma = DEFAULT_SDP_MA;
 	else if (type == POWER_SUPPLY_TYPE_USB_CDP)
 		current_limit_ma = DEFAULT_CDP_MA;
@@ -4502,8 +3896,6 @@ static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 		/* The original driver caps HVDCP right after detection */
 		current_limit_ma = min(smbchg_default_hvdcp_icl_ma,
 				       HVDCP_ICL_TAPER);
-	else if (type == POWER_SUPPLY_TYPE_USB_HVDCP_3)
-		current_limit_ma = smbchg_default_hvdcp3_icl_ma;
 	else
 		current_limit_ma = smbchg_default_dcp_icl_ma;
 
@@ -4601,8 +3993,7 @@ static void smbchg_hvdcp_det_work(struct work_struct *work)
 	int rc;
 
 	if (is_hvdcp_present(chip)) {
-		if (!chip->hvdcp3_supported &&
-			(chip->wa_flags & SMBCHG_HVDCP_9V_EN_WA)) {
+		if (chip->wa_flags & SMBCHG_HVDCP_9V_EN_WA) {
 			/* force HVDCP 2.0 */
 			rc = force_9v_hvdcp(chip);
 			if (rc)
@@ -4629,33 +4020,6 @@ static void smbchg_hvdcp_det_work(struct work_struct *work)
 	smbchg_relax(chip, PM_DETECT_HVDCP);
 }
 
-static int set_usb_psy_dp_dm(struct smbchg_chip *chip, int state)
-{
-	int rc;
-	u8 reg;
-	union power_supply_propval pval = {0, };
-
-	/*
-	 * ensure that we are not in the middle of an insertion where usbin_uv
-	 * is low and src_detect hasnt gone high. If so force dp=F dm=F
-	 * which guarantees proper type detection
-	 */
-	rc = smbchg_read(chip, &reg, chip->usb_chgpth_base + RT_STS, 1);
-	if (!rc && !(reg & USBIN_UV_BIT) && !(reg & USBIN_SRC_DET_BIT)) {
-		pr_smb(PR_MISC, "overwriting state = %d with %d\n",
-				state, POWER_SUPPLY_DP_DM_DPF_DMF);
-		rc = smbchg_request_dpdm(chip, true);
-		if (rc < 0) {
-			pr_err("Couldn't enable DP/DM for pulsing rc=%d\n", rc);
-			return rc;
-		}
-	}
-	pr_smb(PR_MISC, "setting usb psy dp dm = %d\n", state);
-	pval.intval = state;
-	return power_supply_set_property(chip->usb_psy,
-				POWER_SUPPLY_PROP_DP_DM, &pval);
-}
-
 #define APSD_CFG		0xF5
 #define AUTO_SRC_DETECT_EN_BIT	BIT(0)
 #define APSD_TIMEOUT_MS		1500
@@ -4668,11 +4032,6 @@ static void restore_from_hvdcp_detection(struct smbchg_chip *chip)
 				HVDCP_ADAPTER_SEL_MASK, HVDCP_9V);
 	if (rc < 0)
 		pr_err("Couldn't configure HVDCP 9V rc=%d\n", rc);
-
-	/* enable HVDCP */
-	rc = vote(chip->hvdcp_enable_votable, HVDCP_PULSING_VOTER, false, 1);
-	if (rc < 0)
-		pr_err("Couldn't enable HVDCP rc=%d\n", rc);
 
 	/* enable APSD */
 	rc = smbchg_sec_masked_write(chip,
@@ -4694,7 +4053,6 @@ static void restore_from_hvdcp_detection(struct smbchg_chip *chip)
 		pr_err("Couldn't enable AICL rc=%d\n", rc);
 
 	chip->hvdcp_3_det_ignore_uv = false;
-	chip->pulse_cnt = 0;
 
 	if ((chip->schg_version == QPNP_SCHG_LITE)
 				&& is_hvdcp_present(chip)) {
@@ -4737,8 +4095,6 @@ static int smbchg_restricted_charging(struct smbchg_chip *chip, bool enable)
 
 static void handle_usb_removal(struct smbchg_chip *chip)
 {
-	struct power_supply *parallel_psy = get_parallel_psy(chip);
-	union power_supply_propval pval = {0, };
 	int rc;
 
 	pr_smb(PR_STATUS, "triggered\n");
@@ -4749,9 +4105,6 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	/* Clear the OV detected status set before */
 	if (chip->usb_ov_det)
 		chip->usb_ov_det = false;
-	/* Clear typec current status */
-	if (chip->typec_psy)
-		chip->typec_current_ma = 0;
 	/* cancel/wait for hvdcp pending work if any */
 	cancel_delayed_work_sync(&chip->hvdcp_det_work);
 	smbchg_relax(chip, PM_DETECT_HVDCP);
@@ -4764,17 +4117,6 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	chip->usb_health = POWER_SUPPLY_HEALTH_UNKNOWN;
 	power_supply_changed(chip->usb_psy);
 
-	if (parallel_psy && chip->parallel_charger_detected) {
-		pval.intval = false;
-		power_supply_set_property(parallel_psy,
-				POWER_SUPPLY_PROP_PRESENT, &pval);
-	}
-	if (chip->parallel.avail && chip->aicl_done_irq
-			&& chip->enable_aicl_wake) {
-		disable_irq_wake(chip->aicl_done_irq);
-		chip->enable_aicl_wake = false;
-	}
-	chip->parallel.enabled_once = false;
 	chip->vbat_above_headroom = false;
 	rc = smbchg_masked_write(chip, chip->usb_chgpth_base + CMD_IL,
 			ICL_OVERRIDE_BIT, 0);
@@ -4807,7 +4149,6 @@ static bool is_usbin_uv_high(struct smbchg_chip *chip)
 static void handle_usb_insertion(struct smbchg_chip *chip)
 {
 	enum power_supply_type usb_supply_type;
-	int rc;
 	char *usb_type_name = "null";
 
 	pr_smb(PR_STATUS, "triggered\n");
@@ -4820,8 +4161,6 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 	/* MMI: a fresh insertion restarts one-shot APSD/HVDCP retries */
 	chip->apsd_rerun_cnt = 0;
 	chip->apsd_rerun_at_boot = false;
-	if (chip->typec_psy)
-		update_typec_status(chip);
 	smbchg_change_usb_supply_type(chip, usb_supply_type);
 
 	/* Only notify USB if it's not a charger */
@@ -4855,18 +4194,10 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 					msecs_to_jiffies(HVDCP_NOTIFY_MS));
 	}
 
-	smbchg_detect_parallel_charger(chip);
-
 	/* MMI: re-evaluate temp/step policy on every insertion */
 	smbchg_stay_awake(chip, PM_HEARTBEAT);
 	cancel_delayed_work(&chip->heartbeat_work);
 	schedule_delayed_work(&chip->heartbeat_work, msecs_to_jiffies(0));
-
-	if (chip->parallel.avail && chip->aicl_done_irq
-			&& !chip->enable_aicl_wake) {
-		rc = enable_irq_wake(chip->aicl_done_irq);
-		chip->enable_aicl_wake = true;
-	}
 }
 
 void update_usb_status(struct smbchg_chip *chip, bool usb_present, bool force)
@@ -4994,12 +4325,7 @@ static void increment_aicl_count(struct smbchg_chip *chip)
 			get_current_time(&chip->first_aicl_seconds);
 			return;
 		}
-		/*
-		 * Double the amount of AICLs allowed if parallel charging is
-		 * enabled.
-		 */
-		max_aicl_count = AICL_IRQ_LIMIT_COUNT
-			* (chip->parallel.avail ? 2 : 1);
+		max_aicl_count = AICL_IRQ_LIMIT_COUNT * 2;
 		chip->aicl_irq_count++;
 
 		if (chip->aicl_irq_count > max_aicl_count) {
@@ -5173,253 +4499,6 @@ static int fake_insertion_removal(struct smbchg_chip *chip, bool insertion)
 	return 0;
 }
 
-static void smbchg_handle_hvdcp3_disable(struct smbchg_chip *chip)
-{
-	enum power_supply_type usb_supply_type;
-	char *usb_type_name = "NULL";
-
-	if (chip->allow_hvdcp3_detection)
-		return;
-
-	chip->pulse_cnt = 0;
-
-	if (is_hvdcp_present(chip)) {
-		smbchg_change_usb_supply_type(chip,
-			POWER_SUPPLY_TYPE_USB_HVDCP);
-	} else if (is_usb_present(chip)) {
-		read_usb_type(chip, &usb_type_name, &usb_supply_type);
-		smbchg_change_usb_supply_type(chip, usb_supply_type);
-		if (usb_supply_type == POWER_SUPPLY_TYPE_USB_DCP)
-			schedule_delayed_work(&chip->hvdcp_det_work,
-				msecs_to_jiffies(HVDCP_NOTIFY_MS));
-	} else {
-		smbchg_change_usb_supply_type(chip, POWER_SUPPLY_TYPE_UNKNOWN);
-	}
-}
-
-static int smbchg_prepare_for_pulsing(struct smbchg_chip *chip)
-{
-	int rc = 0;
-	u8 reg;
-
-	/* switch to 5V HVDCP */
-	pr_smb(PR_MISC, "Switch to 5V HVDCP\n");
-	rc = smbchg_sec_masked_write(chip, chip->usb_chgpth_base + CHGPTH_CFG,
-				HVDCP_ADAPTER_SEL_MASK, HVDCP_5V);
-	if (rc < 0) {
-		pr_err("Couldn't configure HVDCP 5V rc=%d\n", rc);
-		goto out;
-	}
-
-	/* wait for HVDCP to lower to 5V */
-	msleep(500);
-	/*
-	 * Check if the same hvdcp session is in progress. src_det should be
-	 * high and that we are still in 5V hvdcp
-	 */
-	if (!is_src_detect_high(chip)) {
-		pr_smb(PR_MISC, "src det low after 500mS sleep\n");
-		goto out;
-	}
-
-	/* disable HVDCP */
-	pr_smb(PR_MISC, "Disable HVDCP\n");
-	rc = vote(chip->hvdcp_enable_votable, HVDCP_PULSING_VOTER, true, 0);
-	if (rc < 0) {
-		pr_err("Couldn't disable HVDCP rc=%d\n", rc);
-		goto out;
-	}
-
-	pr_smb(PR_MISC, "HVDCP voting for 300mA ICL\n");
-	rc = vote(chip->usb_icl_votable, HVDCP_ICL_VOTER, true, 300);
-	if (rc < 0) {
-		pr_err("Couldn't vote for 300mA HVDCP ICL rc=%d\n", rc);
-		goto out;
-	}
-
-	pr_smb(PR_MISC, "Disable AICL\n");
-	smbchg_sec_masked_write(chip, chip->usb_chgpth_base + USB_AICL_CFG,
-			AICL_EN_BIT, 0);
-
-	chip->hvdcp_3_det_ignore_uv = true;
-	/* fake a removal */
-	pr_smb(PR_MISC, "Faking Removal\n");
-	rc = fake_insertion_removal(chip, false);
-	if (rc < 0) {
-		pr_err("Couldn't fake removal HVDCP Removed rc=%d\n", rc);
-		goto handle_removal;
-	}
-
-	set_usb_psy_dp_dm(chip, POWER_SUPPLY_DP_DM_DP0P6_DMF);
-
-	/* disable APSD */
-	pr_smb(PR_MISC, "Disabling APSD\n");
-	rc = smbchg_sec_masked_write(chip,
-				chip->usb_chgpth_base + APSD_CFG,
-				AUTO_SRC_DETECT_EN_BIT, 0);
-	if (rc < 0) {
-		pr_err("Couldn't disable APSD rc=%d\n", rc);
-		goto out;
-	}
-
-	/* fake an insertion */
-	pr_smb(PR_MISC, "Faking Insertion\n");
-	rc = fake_insertion_removal(chip, true);
-	if (rc < 0) {
-		pr_err("Couldn't fake insertion rc=%d\n", rc);
-		goto handle_removal;
-	}
-	chip->hvdcp_3_det_ignore_uv = false;
-
-	pr_smb(PR_MISC, "Enable AICL\n");
-	smbchg_sec_masked_write(chip, chip->usb_chgpth_base + USB_AICL_CFG,
-			AICL_EN_BIT, AICL_EN_BIT);
-
-	/*
-	 * DCP will switch to HVDCP in this time by removing the short
-	 * between DP DM
-	 */
-	msleep(HVDCP_NOTIFY_MS);
-	/*
-	 * Check if the same hvdcp session is in progress. src_det should be
-	 * high and the usb type should be none since APSD was disabled
-	 */
-	if (!is_src_detect_high(chip)) {
-		pr_smb(PR_MISC, "src det low after 2s sleep\n");
-		rc = -EINVAL;
-		goto out;
-	}
-
-	smbchg_read(chip, &reg, chip->misc_base + IDEV_STS, 1);
-	if ((reg >> TYPE_BITS_OFFSET) != 0) {
-		pr_smb(PR_MISC, "type bits set after 2s sleep - abort\n");
-		rc = -EINVAL;
-		goto out;
-	}
-
-	set_usb_psy_dp_dm(chip, POWER_SUPPLY_DP_DM_DP0P6_DM3P3);
-	/* Wait 60mS after entering continuous mode */
-	msleep(60);
-
-	return 0;
-out:
-	chip->hvdcp_3_det_ignore_uv = false;
-	restore_from_hvdcp_detection(chip);
-	return rc;
-handle_removal:
-	chip->hvdcp_3_det_ignore_uv = false;
-	update_usb_status(chip, 0, 0);
-	return rc;
-}
-
-static int smbchg_unprepare_for_pulsing(struct smbchg_chip *chip)
-{
-	int rc = 0;
-
-	rc = smbchg_request_dpdm(chip, true);
-	if (rc < 0) {
-		pr_err("Couldn't enable DP/DM for pulsing rc=%d\n", rc);
-		return rc;
-	}
-
-	/* switch to 9V HVDCP */
-	pr_smb(PR_MISC, "Switch to 9V HVDCP\n");
-	rc = smbchg_sec_masked_write(chip, chip->usb_chgpth_base + CHGPTH_CFG,
-				HVDCP_ADAPTER_SEL_MASK, HVDCP_9V);
-	if (rc < 0) {
-		pr_err("Couldn't configure HVDCP 9V rc=%d\n", rc);
-		return rc;
-	}
-
-	/* enable HVDCP */
-	pr_smb(PR_MISC, "Enable HVDCP\n");
-	rc = vote(chip->hvdcp_enable_votable, HVDCP_PULSING_VOTER, false, 1);
-	if (rc < 0) {
-		pr_err("Couldn't enable HVDCP rc=%d\n", rc);
-		return rc;
-	}
-
-	/* enable APSD */
-	pr_smb(PR_MISC, "Enabling APSD\n");
-	rc = smbchg_sec_masked_write(chip,
-				chip->usb_chgpth_base + APSD_CFG,
-				AUTO_SRC_DETECT_EN_BIT, AUTO_SRC_DETECT_EN_BIT);
-	if (rc < 0) {
-		pr_err("Couldn't enable APSD rc=%d\n", rc);
-		return rc;
-	}
-
-	/* Disable AICL */
-	pr_smb(PR_MISC, "Disable AICL\n");
-	rc = smbchg_sec_masked_write(chip, chip->usb_chgpth_base + USB_AICL_CFG,
-			AICL_EN_BIT, 0);
-	if (rc < 0) {
-		pr_err("Couldn't disable AICL rc=%d\n", rc);
-		return rc;
-	}
-
-	/* fake a removal */
-	chip->hvdcp_3_det_ignore_uv = true;
-	pr_smb(PR_MISC, "Faking Removal\n");
-	rc = fake_insertion_removal(chip, false);
-	if (rc < 0) {
-		pr_err("Couldn't fake removal rc=%d\n", rc);
-		goto out;
-	}
-
-	/*
-	 * reset the enabled once flag for parallel charging so
-	 * parallel charging can immediately restart after the HVDCP pulsing
-	 * is complete
-	 */
-	chip->parallel.enabled_once = false;
-
-	/* Enable AICL */
-	pr_smb(PR_MISC, "Enable AICL\n");
-	rc = smbchg_sec_masked_write(chip, chip->usb_chgpth_base + USB_AICL_CFG,
-			AICL_EN_BIT, AICL_EN_BIT);
-	if (rc < 0) {
-		pr_err("Couldn't enable AICL rc=%d\n", rc);
-		goto out;
-	}
-
-	/* fake an insertion */
-	pr_smb(PR_MISC, "Faking Insertion\n");
-	rc = fake_insertion_removal(chip, true);
-	if (rc < 0) {
-		pr_err("Couldn't fake insertion rc=%d\n", rc);
-		goto out;
-	}
-	chip->hvdcp_3_det_ignore_uv = false;
-
-out:
-	/*
-	 * There are many QC 2.0 chargers that collapse before the aicl deglitch
-	 * timer can mitigate. Hence set the aicl deglitch time to a shorter
-	 * period.
-	 */
-
-	rc = vote(chip->aicl_deglitch_short_votable,
-		HVDCP_SHORT_DEGLITCH_VOTER, true, 0);
-	if (rc < 0)
-		pr_err("Couldn't reduce aicl deglitch rc=%d\n", rc);
-
-	pr_smb(PR_MISC, "Retracting HVDCP vote for ICL\n");
-	rc = vote(chip->usb_icl_votable, HVDCP_ICL_VOTER, false, 0);
-	if (rc < 0)
-		pr_err("Couldn't retract HVDCP ICL vote rc=%d\n", rc);
-
-	chip->hvdcp_3_det_ignore_uv = false;
-	if (!is_src_detect_high(chip)) {
-		pr_smb(PR_MISC, "HVDCP removed\n");
-		update_usb_status(chip, 0, 0);
-	}
-
-	smbchg_handle_hvdcp3_disable(chip);
-
-	return rc;
-}
-
 #define USB_CMD_APSD		0x41
 #define APSD_RERUN		BIT(0)
 static int rerun_apsd(struct smbchg_chip *chip)
@@ -5484,264 +4563,6 @@ out:
 	return rc;
 }
 
-#define SCHG_LITE_USBIN_HVDCP_5_9V		0x8
-#define SCHG_LITE_USBIN_HVDCP_5_9V_SEL_MASK	0x38
-#define SCHG_LITE_USBIN_HVDCP_SEL_IDLE		BIT(3)
-static bool is_hvdcp_5v_cont_mode(struct smbchg_chip *chip)
-{
-	int rc;
-	u8 reg = 0;
-
-	rc = smbchg_read(chip, &reg,
-		chip->usb_chgpth_base + USBIN_HVDCP_STS, 1);
-	if (rc) {
-		pr_err("Unable to read HVDCP status rc=%d\n", rc);
-		return false;
-	}
-
-	pr_smb(PR_STATUS, "HVDCP status = %x\n", reg);
-
-	if (reg & SCHG_LITE_USBIN_HVDCP_SEL_IDLE) {
-		rc = smbchg_read(chip, &reg,
-			chip->usb_chgpth_base + INPUT_STS, 1);
-		if (rc) {
-			pr_err("Unable to read INPUT status rc=%d\n", rc);
-			return false;
-		}
-		pr_smb(PR_STATUS, "INPUT status = %x\n", reg);
-		if ((reg & SCHG_LITE_USBIN_HVDCP_5_9V_SEL_MASK) ==
-					SCHG_LITE_USBIN_HVDCP_5_9V)
-			return true;
-	}
-	return false;
-}
-
-static int smbchg_prepare_for_pulsing_lite(struct smbchg_chip *chip)
-{
-	int rc = 0;
-
-	pr_smb(PR_MISC, "HVDCP voting for 300mA ICL\n");
-	rc = vote(chip->usb_icl_votable, HVDCP_ICL_VOTER, true, 300);
-	if (rc < 0) {
-		pr_err("Couldn't vote for 300mA HVDCP ICL rc=%d\n", rc);
-		return rc;
-	}
-	/* check if HVDCP is already in 5V continuous mode */
-	if (is_hvdcp_5v_cont_mode(chip)) {
-		pr_smb(PR_MISC, "HVDCP by default is in 5V continuous mode\n");
-		return 0;
-	}
-
-	/* switch to 5V HVDCP */
-	pr_smb(PR_MISC, "Switch to 5V HVDCP\n");
-	rc = smbchg_sec_masked_write(chip, chip->usb_chgpth_base + CHGPTH_CFG,
-				HVDCP_ADAPTER_SEL_MASK, HVDCP_5V);
-	if (rc < 0) {
-		pr_err("Couldn't configure HVDCP 5V rc=%d\n", rc);
-		goto out;
-	}
-
-	/* wait for HVDCP to lower to 5V */
-	msleep(500);
-	/*
-	 * Check if the same hvdcp session is in progress. src_det should be
-	 * high and that we are still in 5V hvdcp
-	 */
-	if (!is_src_detect_high(chip)) {
-		pr_smb(PR_MISC, "src det low after 500mS sleep\n");
-		goto out;
-	}
-
-	pr_smb(PR_MISC, "Disable AICL\n");
-	smbchg_sec_masked_write(chip, chip->usb_chgpth_base + USB_AICL_CFG,
-			AICL_EN_BIT, 0);
-
-	/* re-run APSD */
-	rc = rerun_apsd(chip);
-	if (rc) {
-		pr_err("APSD rerun failed\n");
-		goto out;
-	}
-
-	pr_smb(PR_MISC, "Enable AICL\n");
-	smbchg_sec_masked_write(chip, chip->usb_chgpth_base + USB_AICL_CFG,
-			AICL_EN_BIT, AICL_EN_BIT);
-	/*
-	 * DCP will switch to HVDCP in this time by removing the short
-	 * between DP DM
-	 */
-	msleep(HVDCP_NOTIFY_MS);
-	/*
-	 * Check if the same hvdcp session is in progress. src_det should be
-	 * high and the usb type should be none since APSD was disabled
-	 */
-	if (!is_src_detect_high(chip)) {
-		pr_smb(PR_MISC, "src det low after 2s sleep\n");
-		rc = -EINVAL;
-		goto out;
-	}
-
-	/* We are set if HVDCP in 5V continuous mode */
-	if (!is_hvdcp_5v_cont_mode(chip)) {
-		pr_err("HVDCP could not be set in 5V continuous mode\n");
-		goto out;
-	}
-
-	return 0;
-out:
-	chip->hvdcp_3_det_ignore_uv = false;
-	restore_from_hvdcp_detection(chip);
-	if (!is_src_detect_high(chip)) {
-		pr_smb(PR_MISC, "HVDCP removed - force removal\n");
-		update_usb_status(chip, 0, true);
-	}
-	return rc;
-}
-
-static int smbchg_unprepare_for_pulsing_lite(struct smbchg_chip *chip)
-{
-	int rc = 0;
-
-	pr_smb(PR_MISC, "Forcing 9V HVDCP 2.0\n");
-	rc = force_9v_hvdcp(chip);
-	if (rc) {
-		pr_err("Failed to force 9V HVDCP=%d\n",	rc);
-		return rc;
-	}
-
-	pr_smb(PR_MISC, "Retracting HVDCP vote for ICL\n");
-	rc = vote(chip->usb_icl_votable, HVDCP_ICL_VOTER, false, 0);
-	if (rc < 0)
-		pr_err("Couldn't retract HVDCP ICL vote rc=%d\n", rc);
-
-	if (!is_src_detect_high(chip)) {
-		pr_smb(PR_MISC, "HVDCP removed\n");
-		update_usb_status(chip, 0, 0);
-	}
-	smbchg_handle_hvdcp3_disable(chip);
-
-	return rc;
-}
-
-#define CMD_HVDCP_2		0x43
-#define SINGLE_INCREMENT	BIT(0)
-#define SINGLE_DECREMENT	BIT(1)
-static int smbchg_dp_pulse_lite(struct smbchg_chip *chip)
-{
-	int rc = 0;
-
-	pr_smb(PR_MISC, "Increment DP\n");
-	rc = smbchg_masked_write(chip, chip->usb_chgpth_base + CMD_HVDCP_2,
-				SINGLE_INCREMENT, SINGLE_INCREMENT);
-	if (rc)
-		pr_err("Single-increment failed rc=%d\n", rc);
-
-	return rc;
-}
-
-static int smbchg_dm_pulse_lite(struct smbchg_chip *chip)
-{
-	int rc = 0;
-
-	pr_smb(PR_MISC, "Decrement DM\n");
-	rc = smbchg_masked_write(chip, chip->usb_chgpth_base + CMD_HVDCP_2,
-				SINGLE_DECREMENT, SINGLE_DECREMENT);
-	if (rc)
-		pr_err("Single-decrement failed rc=%d\n", rc);
-
-	return rc;
-}
-
-static int smbchg_hvdcp3_confirmed(struct smbchg_chip *chip)
-{
-	int rc = 0;
-
-	/*
-	 * reset the enabled once flag for parallel charging because this is
-	 * effectively a new insertion.
-	 */
-	chip->parallel.enabled_once = false;
-
-	pr_smb(PR_MISC, "Retracting HVDCP vote for ICL\n");
-	rc = vote(chip->usb_icl_votable, HVDCP_ICL_VOTER, false, 0);
-	if (rc < 0)
-		pr_err("Couldn't retract HVDCP ICL vote rc=%d\n", rc);
-
-	smbchg_change_usb_supply_type(chip, POWER_SUPPLY_TYPE_USB_HVDCP_3);
-
-	return rc;
-}
-
-static int smbchg_dp_dm(struct smbchg_chip *chip, int val)
-{
-	int rc = 0;
-	int target_icl_vote_ma;
-
-	switch (val) {
-	case POWER_SUPPLY_DP_DM_PREPARE:
-		if (!is_hvdcp_present(chip)) {
-			pr_err("No pulsing unless HVDCP\n");
-			return -ENODEV;
-		}
-		if (chip->schg_version == QPNP_SCHG_LITE)
-			rc = smbchg_prepare_for_pulsing_lite(chip);
-		else
-			rc = smbchg_prepare_for_pulsing(chip);
-		break;
-	case POWER_SUPPLY_DP_DM_UNPREPARE:
-		if (chip->schg_version == QPNP_SCHG_LITE)
-			rc = smbchg_unprepare_for_pulsing_lite(chip);
-		else
-			rc = smbchg_unprepare_for_pulsing(chip);
-		break;
-	case POWER_SUPPLY_DP_DM_CONFIRMED_HVDCP3:
-		rc = smbchg_hvdcp3_confirmed(chip);
-		break;
-	case POWER_SUPPLY_DP_DM_DP_PULSE:
-		if (chip->schg_version == QPNP_SCHG)
-			rc = set_usb_psy_dp_dm(chip,
-					POWER_SUPPLY_DP_DM_DP_PULSE);
-		else
-			rc = smbchg_dp_pulse_lite(chip);
-		if (!rc)
-			chip->pulse_cnt++;
-		pr_smb(PR_MISC, "pulse_cnt = %d\n", chip->pulse_cnt);
-		break;
-	case POWER_SUPPLY_DP_DM_DM_PULSE:
-		if (chip->schg_version == QPNP_SCHG)
-			rc = set_usb_psy_dp_dm(chip,
-					POWER_SUPPLY_DP_DM_DM_PULSE);
-		else
-			rc = smbchg_dm_pulse_lite(chip);
-		if (!rc && chip->pulse_cnt)
-			chip->pulse_cnt--;
-		pr_smb(PR_MISC, "pulse_cnt = %d\n", chip->pulse_cnt);
-		break;
-	case POWER_SUPPLY_DP_DM_HVDCP3_SUPPORTED:
-		chip->hvdcp3_supported = true;
-		pr_smb(PR_MISC, "HVDCP3 supported\n");
-		break;
-	case POWER_SUPPLY_DP_DM_ICL_DOWN:
-		chip->usb_icl_delta -= 100;
-		target_icl_vote_ma = get_client_vote(chip->usb_icl_votable,
-						PSY_ICL_VOTER);
-		vote(chip->usb_icl_votable, SW_AICL_ICL_VOTER, true,
-				target_icl_vote_ma + chip->usb_icl_delta);
-		break;
-	case POWER_SUPPLY_DP_DM_ICL_UP:
-		chip->usb_icl_delta += 100;
-		target_icl_vote_ma = get_client_vote(chip->usb_icl_votable,
-						PSY_ICL_VOTER);
-		vote(chip->usb_icl_votable, SW_AICL_ICL_VOTER, true,
-				target_icl_vote_ma + chip->usb_icl_delta);
-		break;
-	default:
-		break;
-	}
-
-	return rc;
-}
-
 static int smbchg_get_prop_batt_charge_counter(struct smbchg_chip *chip)
 {
 	int rc;
@@ -5778,51 +4599,9 @@ static int smbchg_get_prop_batt_current_max(struct smbchg_chip *chip)
 	return val.intval;
 }
 
-static void update_typec_capability_status(struct smbchg_chip *chip,
-					const union power_supply_propval *val)
-{
-	pr_smb(PR_TYPEC, "typec capability = %dma\n", val->intval);
-
-	pr_debug("changing ICL from %dma to %dma\n", chip->typec_current_ma,
-			val->intval);
-	chip->typec_current_ma = val->intval;
-	smbchg_change_usb_supply_type(chip, chip->usb_supply_type);
-}
-
-static void update_typec_otg_status(struct smbchg_chip *chip, int mode,
-					bool force)
-{
-	union power_supply_propval pval = {0, };
-
-	pr_smb(PR_TYPEC, "typec mode = %d\n", mode);
-
-	if (mode == POWER_SUPPLY_TYPE_DFP) {
-		chip->typec_dfp = true;
-		pval.intval = 1;
-		extcon_set_state_sync(chip->extcon, EXTCON_USB_HOST,
-				chip->typec_dfp);
-		/* update FG */
-		set_property_on_fg(chip, POWER_SUPPLY_PROP_STATUS,
-				get_prop_batt_status(chip));
-	} else if (force || chip->typec_dfp) {
-		chip->typec_dfp = false;
-		pval.intval = 0;
-		extcon_set_state_sync(chip->extcon, EXTCON_USB_HOST,
-				chip->typec_dfp);
-		/* update FG */
-		set_property_on_fg(chip, POWER_SUPPLY_PROP_STATUS,
-				get_prop_batt_status(chip));
-	}
-}
-
 static int smbchg_set_sdp_current(struct smbchg_chip *chip, int current_ma)
 {
 	if (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB) {
-		/* Override if type-c charger used */
-		if (chip->typec_current_ma > 500 &&
-				current_ma < chip->typec_current_ma) {
-			current_ma = chip->typec_current_ma;
-		}
 		pr_smb(PR_MISC, "from USB current_ma = %d\n", current_ma);
 		vote(chip->usb_icl_votable, PSY_ICL_VOTER, true, current_ma);
 	}
@@ -5967,13 +4746,10 @@ static enum power_supply_property smbchg_battery_properties[] = {
 	POWER_SUPPLY_PROP_INPUT_CURRENT_NOW,
 	POWER_SUPPLY_PROP_FLASH_ACTIVE,
 	POWER_SUPPLY_PROP_FLASH_TRIGGER,
-	POWER_SUPPLY_PROP_DP_DM,
 	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMITED,
 	POWER_SUPPLY_PROP_RERUN_AICL,
 	POWER_SUPPLY_PROP_RESTRICTED_CHARGING,
-	POWER_SUPPLY_PROP_ALLOW_HVDCP3,
-	POWER_SUPPLY_PROP_MAX_PULSE_ALLOWED,
 };
 
 static int smbchg_battery_set_property(struct power_supply *psy,
@@ -6052,28 +4828,11 @@ static int smbchg_battery_set_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_FORCE_TLIM:
 		rc = smbchg_force_tlim_en(chip, val->intval);
 		break;
-	case POWER_SUPPLY_PROP_DP_DM:
-		rc = smbchg_dp_dm(chip, val->intval);
-		break;
 	case POWER_SUPPLY_PROP_RERUN_AICL:
 		smbchg_rerun_aicl(chip);
 		break;
 	case POWER_SUPPLY_PROP_RESTRICTED_CHARGING:
 		rc = smbchg_restricted_charging(chip, val->intval);
-		break;
-	case POWER_SUPPLY_PROP_CURRENT_CAPABILITY:
-		if (chip->typec_psy)
-			update_typec_capability_status(chip, val);
-		break;
-	case POWER_SUPPLY_PROP_TYPEC_MODE:
-		if (chip->typec_psy)
-			update_typec_otg_status(chip, val->intval, false);
-		break;
-	case POWER_SUPPLY_PROP_ALLOW_HVDCP3:
-		if (chip->allow_hvdcp3_detection != val->intval) {
-			chip->allow_hvdcp3_detection = !!val->intval;
-			power_supply_changed(chip->batt_psy);
-		}
 		break;
 	default:
 		return -EINVAL;
@@ -6096,10 +4855,8 @@ static int smbchg_battery_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
 	case POWER_SUPPLY_PROP_SAFETY_TIMER_ENABLE:
 	case POWER_SUPPLY_PROP_TEMP:
-	case POWER_SUPPLY_PROP_DP_DM:
 	case POWER_SUPPLY_PROP_RERUN_AICL:
 	case POWER_SUPPLY_PROP_RESTRICTED_CHARGING:
-	case POWER_SUPPLY_PROP_ALLOW_HVDCP3:
 		rc = 1;
 		break;
 	default:
@@ -6226,9 +4983,6 @@ static int smbchg_battery_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_FLASH_TRIGGER:
 		val->intval = chip->flash_triggered;
 		break;
-	case POWER_SUPPLY_PROP_DP_DM:
-		val->intval = chip->pulse_cnt;
-		break;
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
 		val->intval = smbchg_get_prop_batt_charge_counter(chip);
 		break;
@@ -6240,12 +4994,6 @@ static int smbchg_battery_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_NOW:
 		val->intval = smbchg_get_iusb(chip);
-		break;
-	case POWER_SUPPLY_PROP_ALLOW_HVDCP3:
-		val->intval = chip->allow_hvdcp3_detection;
-		break;
-	case POWER_SUPPLY_PROP_MAX_PULSE_ALLOWED:
-		val->intval = chip->max_pulse_allowed;
 		break;
 	default:
 		return -EINVAL;
@@ -6365,9 +5113,7 @@ static int smbchg_dc_is_writeable(struct power_supply *psy,
 #define COLD_BAT_HARD_BIT	BIT(2)
 #define COLD_BAT_SOFT_BIT	BIT(3)
 #define BAT_OV_BIT		BIT(4)
-#define BAT_LOW_BIT		BIT(5)
 #define BAT_MISSING_BIT		BIT(6)
-#define BAT_TERM_MISSING_BIT	BIT(7)
 static irqreturn_t batt_hot_handler(int irq, void *_chip)
 {
 	struct smbchg_chip *chip = _chip;
@@ -6376,7 +5122,6 @@ static irqreturn_t batt_hot_handler(int irq, void *_chip)
 	smbchg_read(chip, &reg, chip->bat_if_base + RT_STS, 1);
 	chip->batt_hot = !!(reg & HOT_BAT_HARD_BIT);
 	pr_smb(PR_INTERRUPT, "triggered: 0x%02x\n", reg);
-	smbchg_parallel_usb_check_ok(chip);
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
 	smbchg_charging_status_change(chip);
@@ -6393,7 +5138,6 @@ static irqreturn_t batt_cold_handler(int irq, void *_chip)
 	smbchg_read(chip, &reg, chip->bat_if_base + RT_STS, 1);
 	chip->batt_cold = !!(reg & COLD_BAT_HARD_BIT);
 	pr_smb(PR_INTERRUPT, "triggered: 0x%02x\n", reg);
-	smbchg_parallel_usb_check_ok(chip);
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
 	smbchg_charging_status_change(chip);
@@ -6410,7 +5154,6 @@ static irqreturn_t batt_warm_handler(int irq, void *_chip)
 	smbchg_read(chip, &reg, chip->bat_if_base + RT_STS, 1);
 	chip->batt_warm = !!(reg & HOT_BAT_SOFT_BIT);
 	pr_smb(PR_INTERRUPT, "triggered: 0x%02x\n", reg);
-	smbchg_parallel_usb_check_ok(chip);
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
 	set_property_on_fg(chip, POWER_SUPPLY_PROP_HEALTH,
@@ -6426,7 +5169,6 @@ static irqreturn_t batt_cool_handler(int irq, void *_chip)
 	smbchg_read(chip, &reg, chip->bat_if_base + RT_STS, 1);
 	chip->batt_cool = !!(reg & COLD_BAT_SOFT_BIT);
 	pr_smb(PR_INTERRUPT, "triggered: 0x%02x\n", reg);
-	smbchg_parallel_usb_check_ok(chip);
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
 	set_property_on_fg(chip, POWER_SUPPLY_PROP_HEALTH,
@@ -6476,7 +5218,6 @@ static irqreturn_t chg_error_handler(int irq, void *_chip)
 					1);
 	}
 
-	smbchg_parallel_usb_check_ok(chip);
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
 	smbchg_charging_status_change(chip);
@@ -6488,10 +5229,6 @@ static irqreturn_t fastchg_handler(int irq, void *_chip)
 	struct smbchg_chip *chip = _chip;
 
 	pr_smb(PR_INTERRUPT, "p2f triggered\n");
-	if (is_usb_present(chip) || is_dc_present(chip)) {
-		smbchg_detect_parallel_charger(chip);
-		smbchg_parallel_usb_check_ok(chip);
-	}
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
 	smbchg_charging_status_change(chip);
@@ -6518,7 +5255,6 @@ static irqreturn_t chg_term_handler(int irq, void *_chip)
 	 */
 	set_property_on_fg(chip, POWER_SUPPLY_PROP_CHARGE_DONE, 1);
 
-	smbchg_parallel_usb_check_ok(chip);
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
 	smbchg_charging_status_change(chip);
@@ -6534,7 +5270,6 @@ static irqreturn_t taper_handler(int irq, void *_chip)
 	taper_irq_en(chip, false);
 	smbchg_read(chip, &reg, chip->chgr_base + RT_STS, 1);
 	pr_smb(PR_INTERRUPT, "triggered: 0x%02x\n", reg);
-	smbchg_parallel_usb_taper(chip);
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
 	smbchg_charging_status_change(chip);
@@ -6548,7 +5283,6 @@ static irqreturn_t recharge_handler(int irq, void *_chip)
 
 	smbchg_read(chip, &reg, chip->chgr_base + RT_STS, 1);
 	pr_smb(PR_INTERRUPT, "triggered: 0x%02x\n", reg);
-	smbchg_parallel_usb_check_ok(chip);
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
 	smbchg_charging_status_change(chip);
@@ -6588,7 +5322,6 @@ static irqreturn_t power_ok_handler(int irq, void *_chip)
  * @chip: pointer to smbchg_chip
  * @rt_stat: the status bit indicating whether dc voltage is uv
  */
-#define DCIN_UNSUSPEND_DELAY_MS		1000
 static irqreturn_t dcin_uv_handler(int irq, void *_chip)
 {
 	struct smbchg_chip *chip = _chip;
@@ -6649,8 +5382,6 @@ out:
  * @chip: pointer to smbchg_chip chip
  * @rt_stat: the status bit indicating chg insertion/removal
  */
-#define ICL_MODE_MASK		SMB_MASK(5, 4)
-#define ICL_MODE_HIGH_CURRENT	0
 static irqreturn_t usbin_uv_handler(int irq, void *_chip)
 {
 	struct smbchg_chip *chip = _chip;
@@ -6816,15 +5547,11 @@ static irqreturn_t otg_fail_handler(int irq, void *_chip)
 static irqreturn_t aicl_done_handler(int irq, void *_chip)
 {
 	struct smbchg_chip *chip = _chip;
-	bool usb_present = is_usb_present(chip);
 	int aicl_level = smbchg_get_aicl_level_ma(chip);
 
 	pr_smb(PR_INTERRUPT, "triggered, aicl: %d\n", aicl_level);
 
 	increment_aicl_count(chip);
-
-	if (usb_present)
-		smbchg_parallel_usb_check_ok(chip);
 
 	if (chip->aicl_complete && chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
@@ -6872,7 +5599,6 @@ static irqreturn_t usbid_change_handler(int irq, void *_chip)
 
 static int determine_initial_status(struct smbchg_chip *chip)
 {
-	union power_supply_propval type = {0, };
 
 	/*
 	 * It is okay to read the interrupt status here since
@@ -6886,12 +5612,7 @@ static int determine_initial_status(struct smbchg_chip *chip)
 	batt_warm_handler(0, chip);
 	batt_cool_handler(0, chip);
 	batt_cold_handler(0, chip);
-	if (chip->typec_psy) {
-		get_property_from_typec(chip, POWER_SUPPLY_PROP_TYPE, &type);
-		update_typec_otg_status(chip, type.intval, true);
-	} else {
-		usbid_change_handler(0, chip);
-	}
+	usbid_change_handler(0, chip);
 
 	chip->usb_present = is_usb_present(chip);
 	chip->dc_present = is_dc_present(chip);
@@ -7001,14 +5722,10 @@ static inline int get_bpd(const char *name)
 #define CHGR_CCMP_CFG			0xFA
 #define JEITA_TEMP_HARD_LIMIT_BIT	BIT(5)
 #define HVDCP_ADAPTER_SEL_MASK		SMB_MASK(5, 4)
-#define HVDCP_ADAPTER_SEL_9V_BIT	BIT(4)
 #define HVDCP_AUTH_ALG_EN_BIT		BIT(6)
-#define CMD_APSD			0x41
-#define APSD_RERUN_BIT			BIT(0)
 #define OTG_CFG				0xF1
 #define HICCUP_ENABLED_BIT		BIT(6)
 #define OTG_EN_CTRL_MASK                SMB_MASK(3, 2)
-#define OTG_CMD_CTRL_RID_DIS            0x00
 #define OTG_PIN_CTRL_RID_DIS            0x04
 #define OTG_CMD_CTRL_RID_EN             0x08
 #define OTG_ICFG                        0xF3
@@ -7542,9 +6259,6 @@ static void smbchg_heartbeat_work(struct work_struct *work)
 				chip->temp_allowed_fastchg_current_ma);
 		if (rc < 0)
 			pr_err("Couldn't vote MMI temp FCC rc=%d\n", rc);
-
-		if (chip->usb_present)
-			smbchg_parallel_usb_check_ok(chip);
 		smbchg_aicl_deglitch_wa_check(chip);
 	}
 
@@ -8074,7 +6788,6 @@ do {									\
 
 #define DEFAULT_VLED_MAX_UV		3500000
 #define DEFAULT_FCC_MA			2000
-#define DEFAULT_NUM_OF_PULSE_ALLOWED	20
 static int smb_parse_dt(struct smbchg_chip *chip)
 {
 	int rc = 0, ocp_thresh = -EINVAL;
@@ -8124,30 +6837,10 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 		return -EINVAL;
 	}
 	OF_PROP_READ(chip, chip->resume_delta_mv, "resume-delta-mv", rc, 1);
-	OF_PROP_READ(chip, chip->parallel.min_current_thr_ma,
-			"parallel-usb-min-current-ma", rc, 1);
-	OF_PROP_READ(chip, chip->parallel.min_9v_current_thr_ma,
-			"parallel-usb-9v-min-current-ma", rc, 1);
-	OF_PROP_READ(chip, chip->parallel.allowed_lowering_ma,
-			"parallel-allowed-lowering-ma", rc, 1);
-	if (chip->parallel.min_current_thr_ma != -EINVAL
-			&& chip->parallel.min_9v_current_thr_ma != -EINVAL)
-		chip->parallel.avail = true;
 
-	OF_PROP_READ(chip, chip->max_pulse_allowed,
-				"max-pulse-allowed", rc, 1);
-	if (chip->max_pulse_allowed == -EINVAL)
-		chip->max_pulse_allowed = DEFAULT_NUM_OF_PULSE_ALLOWED;
 	/*
 	 * use the dt values if they exist, otherwise do not touch the params
 	 */
-	of_property_read_u32(node, "qcom,parallel-main-chg-fcc-percent",
-					&smbchg_main_chg_fcc_percent);
-	of_property_read_u32(node, "qcom,parallel-main-chg-icl-percent",
-					&smbchg_main_chg_icl_percent);
-	pr_smb(PR_STATUS, "parallel usb thr: %d, 9v thr: %d\n",
-			chip->parallel.min_current_thr_ma,
-			chip->parallel.min_9v_current_thr_ma);
 	OF_PROP_READ(chip, chip->jeita_temp_hard_limit,
 			"jeita-temp-hard-limit", rc, 1);
 	OF_PROP_READ(chip, chip->aicl_rerun_period_s,
@@ -8610,10 +7303,6 @@ static int smbchg_request_irqs(struct smbchg_chip *chip)
 			enable_irq_wake(chip->usbin_uv_irq);
 			enable_irq_wake(chip->usbin_ov_irq);
 			enable_irq_wake(chip->src_detect_irq);
-			if (chip->parallel.avail && chip->usb_present) {
-				rc = enable_irq_wake(chip->aicl_done_irq);
-				chip->enable_aicl_wake = true;
-			}
 			break;
 		case SMBCHG_DC_CHGPTH_SUBTYPE:
 		case SMBCHG_LITE_DC_CHGPTH_SUBTYPE:
@@ -9083,29 +7772,9 @@ static int smbchg_probe(struct platform_device *pdev)
 {
 	int rc;
 	struct smbchg_chip *chip;
-	struct power_supply *typec_psy = NULL;
-	const char *typec_psy_name;
 	struct power_supply_config usb_psy_cfg = {};
 	struct power_supply_config batt_psy_cfg = {};
 	struct power_supply_config dc_psy_cfg = {};
-
-	if (of_property_read_bool(pdev->dev.of_node, "qcom,external-typec")) {
-		/* read the type power supply name */
-		rc = of_property_read_string(pdev->dev.of_node,
-				"qcom,typec-psy-name", &typec_psy_name);
-		if (rc) {
-			pr_err("failed to get prop typec-psy-name rc=%d\n",
-				rc);
-			return rc;
-		}
-
-		typec_psy = power_supply_get_by_name(typec_psy_name);
-		if (!typec_psy) {
-			pr_smb(PR_STATUS,
-				"Type-C supply not found, deferring probe\n");
-			return -EPROBE_DEFER;
-		}
-	}
 
 	chip = devm_kzalloc(&pdev->dev, sizeof(*chip), GFP_KERNEL);
 	if (!chip)
@@ -9210,8 +7879,6 @@ static int smbchg_probe(struct platform_device *pdev)
 	}
 
 	INIT_WORK(&chip->usb_set_online_work, smbchg_usb_update_online_work);
-	INIT_DELAYED_WORK(&chip->parallel_en_work,
-			smbchg_parallel_usb_en_work);
 	INIT_DELAYED_WORK(&chip->vfloat_adjust_work, smbchg_vfloat_adjust_work);
 	INIT_DELAYED_WORK(&chip->hvdcp_det_work, smbchg_hvdcp_det_work);
 	INIT_DELAYED_WORK(&chip->heartbeat_work,
@@ -9223,7 +7890,6 @@ static int smbchg_probe(struct platform_device *pdev)
 	chip->pdev = pdev;
 	chip->dev = &pdev->dev;
 
-	chip->typec_psy = typec_psy;
 	chip->fake_battery_soc = -EINVAL;
 	chip->usb_online = -EINVAL;
 	/* MMI policy state */
@@ -9251,7 +7917,6 @@ static int smbchg_probe(struct platform_device *pdev)
 	mutex_init(&chip->therm_lvl_lock);
 	mutex_init(&chip->check_temp_lock);
 	mutex_init(&chip->usb_set_online_lock);
-	mutex_init(&chip->parallel.lock);
 	mutex_init(&chip->taper_irq_lock);
 	mutex_init(&chip->pm_lock);
 	mutex_init(&chip->usb_status_lock);
@@ -9377,7 +8042,6 @@ static int smbchg_probe(struct platform_device *pdev)
 			goto out;
 		}
 	}
-	chip->allow_hvdcp3_detection = true;
 
 	if (chip->cfg_chg_led_support &&
 			chip->schg_version == QPNP_SCHG_LITE) {
@@ -9521,12 +8185,6 @@ static void smbchg_shutdown(struct platform_device *pdev)
 			500);
 	if (rc < 0)
 		pr_err("Couldn't vote 500mA ICL\n");
-
-	pr_smb(PR_MISC, "Disable Parallel\n");
-	mutex_lock(&chip->parallel.lock);
-	smbchg_parallel_en = 0;
-	smbchg_parallel_usb_disable(chip);
-	mutex_unlock(&chip->parallel.lock);
 
 	pr_smb(PR_MISC, "Disable all interrupts\n");
 	disable_irq(chip->aicl_done_irq);
