@@ -570,33 +570,30 @@ static int ion_sgl_sync_range(struct device *dev, struct scatterlist *sgl,
 			      enum dma_data_direction dir, bool for_cpu)
 {
 	int i;
-	struct scatterlist *sg;
-	unsigned int len = 0;
-	dma_addr_t sg_dma_addr;
+	struct scatterlist *sg, *dma_sg = sgl;
+	unsigned int len = 0, dma_off = 0;
 
-	for_each_sg(sgl, sg, nents, i) {
-		if (sg_dma_len(sg) == 0)
-			break;
-
-		if (i > 0) {
-			pr_warn_ratelimited("Partial cmo only supported with 1 segment\n"
-				"is dma_set_max_seg_size being set on dev:%s\n",
-				dev_name(dev));
-			return -EINVAL;
-		}
-	}
-
+	/*
+	 * Sync one CPU entry at a time, as a DMA segment may be physically
+	 * discontiguous, taking its address from the DMA segment covering it.
+	 */
 	for_each_sg(sgl, sg, nents, i) {
 		unsigned int sg_offset, sg_left, size = 0;
+		dma_addr_t sg_dma_addr;
 
-		if (i == 0)
-			sg_dma_addr = sg_dma_address(sg);
+		if (!dma_sg || !sg_dma_len(dma_sg))
+			break;
+
+		sg_dma_addr = sg_dma_address(dma_sg) + dma_off;
+		dma_off += sg->length;
+		if (dma_off >= sg_dma_len(dma_sg)) {
+			dma_sg = sg_next(dma_sg);
+			dma_off = 0;
+		}
 
 		len += sg->length;
-		if (len <= offset) {
-			sg_dma_addr += sg->length;
+		if (len <= offset)
 			continue;
-		}
 
 		sg_left = len - offset;
 		sg_offset = sg->length - sg_left;
@@ -611,7 +608,6 @@ static int ion_sgl_sync_range(struct device *dev, struct scatterlist *sgl,
 
 		offset += size;
 		length -= size;
-		sg_dma_addr += sg->length;
 
 		if (length == 0)
 			break;
