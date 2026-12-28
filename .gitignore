@@ -82,6 +82,7 @@ modules.builtin
 # git files that we don't want to ignore even if they are dot-files
 #
 !.gitignore
+!.github
 !.mailmap
 !.cocciconfig
 !.clang-format
@@ -139,3 +140,7 @@ kernel/configs/android-*.cfg
 #Ignoring Android.bp link file
 #
 Android.bp
+
+# build.sh
+/out/
+/tc/

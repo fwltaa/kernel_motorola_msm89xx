@@ -1,0 +1,104 @@
+name: Umbra kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Select variant to build (Default builds all 3 variants in parallel)
+        required: true
+        type: choice
+        default: ALL (Build all 3 variants)
+        options:
+          - ALL (Build all 3 variants)
+          - Vanilla
+          - BakaSU
+          - BakaSU-SUSFS
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+
+    steps:
+      - name: Select variants
+        id: matrix
+        env:
+          CHOICE: ${{ inputs.variant }}
+        run: |
+          matrix=$(jq -cn --arg choice "$CHOICE" '[
+              {name: "Vanilla", flag: ""},
+              {name: "BakaSU", flag: "-bakasu"},
+              {name: "BakaSU-SUSFS", flag: "-susfs"}
+            ] | map(select(($choice | startswith("ALL")) or .name == $choice))
+              | {include: .}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.name }}
+    needs: setup
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      # Only BakaSU needs its history: it derives its version from the commit count.
+      - name: Check out BakaSU
+        run: git submodule update --init KernelSU
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev zip cpio \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Cache clang-r596125
+        uses: actions/cache@v4
+        with:
+          path: tc
+          key: clang-r596125-16.0
+
+      - name: Build
+        env:
+          FLAG: ${{ matrix.flag }}
+        run: ./build.sh $FLAG
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanders-${{ matrix.name }}
+          path: |
+            out/Umbra-sanders-*.zip
+            out/dt.img
+            out/arch/arm64/boot/Image.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: sanders-${{ github.run_number }}-${{ github.run_attempt }}
+        run: |
+          gh release create "$TAG" artifacts/*/Umbra-sanders-*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Umbra sanders #$GITHUB_RUN_NUMBER" \
+            --notes "Built from $GITHUB_SHA."
