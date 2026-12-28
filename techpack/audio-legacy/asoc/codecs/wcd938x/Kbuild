@@ -20,7 +20,7 @@ ifeq ($(KERNEL_BUILD), 0)
 	endif
 	ifeq ($(CONFIG_ARCH_LITO), y)
 		include $(AUDIO_ROOT)/config/litoauto.conf
-		export
+		export $(shell sed 's/=.*//' $(AUDIO_ROOT)/config/litoauto.conf)
 		INCS    +=  -include $(AUDIO_ROOT)/config/litoautoconf.h
 	endif
 
