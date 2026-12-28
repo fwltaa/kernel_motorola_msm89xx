@@ -1161,6 +1161,14 @@ static int get_prop_batt_temp(struct smbchg_chip *chip)
 	if (rc) {
 		pr_smb(PR_STATUS, "Couldn't get temperature rc = %d\n", rc);
 		temp = DEFAULT_BATT_TEMP;
+	} else if (temp < 0) {
+		int ready = 1;
+
+		/* The FG reports about -2C until its profile is loaded */
+		if (!get_property_from_fg(chip,
+				POWER_SUPPLY_PROP_SOC_REPORTING_READY, &ready) &&
+		    !ready)
+			temp = DEFAULT_BATT_TEMP;
 	}
 
 	if ((chip->batt_therm_wa) && (temp > GLITCH_BATT_TEMP)) {
