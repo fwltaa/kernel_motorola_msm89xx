@@ -378,6 +378,11 @@ int avcs_core_query_timer_offset(int64_t *av_offset, int32_t clock_id)
 EXPORT_SYMBOL(avcs_core_query_timer_offset);
 
 #if IS_ENABLED(CONFIG_AVTIMER_LEGACY)
+#if IS_ENABLED(CONFIG_MSMB_CAMERA_LEGACY_V2)
+/* The legacy V2 ISP driver exports its hook with a prefix. */
+void legacy_msm_isp_set_avtimer_fptr(struct avtimer_fptr_t avtimer);
+#define msm_isp_set_avtimer_fptr legacy_msm_isp_set_avtimer_fptr
+#endif
 static void avcs_set_isp_fptr(bool enable)
 {
 	struct avtimer_fptr_t av_fptr;
