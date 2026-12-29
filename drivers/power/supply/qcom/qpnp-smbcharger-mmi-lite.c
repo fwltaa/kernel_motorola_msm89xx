@@ -7813,6 +7813,17 @@ static int smbchg_reboot(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
+static void smbchg_cancel_works(struct smbchg_chip *chip)
+{
+	/* the ones that may rerun APSD first, as that queues the resync */
+	cancel_delayed_work_sync(&chip->usb_insertion_work);
+	cancel_delayed_work_sync(&chip->hvdcp_det_work);
+	cancel_delayed_work_sync(&chip->heartbeat_work);
+	cancel_delayed_work_sync(&chip->apsd_resync_work);
+	cancel_delayed_work_sync(&chip->vfloat_adjust_work);
+	cancel_work_sync(&chip->usb_set_online_work);
+}
+
 static int smbchg_probe(struct platform_device *pdev)
 {
 	int rc;
@@ -8062,6 +8073,7 @@ static int smbchg_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev,
 			"Unable to register batt_psy rc = %ld\n",
 			PTR_ERR(chip->batt_psy));
+		rc = PTR_ERR(chip->batt_psy);
 		goto out;
 	}
 
@@ -8087,6 +8099,7 @@ static int smbchg_probe(struct platform_device *pdev)
 			dev_err(&pdev->dev,
 				"Unable to register dc_psy rc = %ld\n",
 				PTR_ERR(chip->dc_psy));
+			rc = PTR_ERR(chip->dc_psy);
 			goto out;
 		}
 	}
@@ -8152,6 +8165,7 @@ out:
 	device_remove_file(chip->dev, &dev_attr_force_max_chrg_temp);
 	the_chip = NULL;
 	handle_usb_removal(chip);
+	smbchg_cancel_works(chip);
 votables_cleanup:
 	if (chip->hvdcp_enable_votable)
 		destroy_votable(chip->hvdcp_enable_votable);
@@ -8181,9 +8195,7 @@ static int smbchg_remove(struct platform_device *pdev)
 	struct smbchg_chip *chip = dev_get_drvdata(&pdev->dev);
 
 	unregister_reboot_notifier(&chip->reboot_nb);
-	cancel_delayed_work_sync(&chip->usb_insertion_work);
-	cancel_delayed_work_sync(&chip->apsd_resync_work);
-	cancel_delayed_work_sync(&chip->heartbeat_work);
+	smbchg_cancel_works(chip);
 	device_remove_file(chip->dev, &dev_attr_force_demo_mode);
 	device_remove_file(chip->dev, &dev_attr_factory_image_mode);
 	device_remove_file(chip->dev, &dev_attr_force_max_chrg_temp);
