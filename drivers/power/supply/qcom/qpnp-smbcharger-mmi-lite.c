@@ -370,7 +370,6 @@ enum smbchg_wa {
 	SMBCHG_BATT_OV_WA = BIT(3),
 	SMBCHG_CC_ESR_WA = BIT(4),
 	SMBCHG_FLASH_ICL_DISABLE_WA = BIT(5),
-	SMBCHG_RESTART_WA = BIT(6),
 	SMBCHG_FLASH_BUCK_SWITCH_FREQ_WA = BIT(7),
 };
 
@@ -7476,13 +7475,11 @@ static int smbchg_check_chg_version(struct smbchg_chip *chip)
 	case PMI8994:
 		chip->wa_flags |= SMBCHG_AICL_DEGLITCH_WA
 				| SMBCHG_BATT_OV_WA
-				| SMBCHG_CC_ESR_WA
-				| SMBCHG_RESTART_WA;
+				| SMBCHG_CC_ESR_WA;
 		use_pmi8994_tables(chip);
 		chip->schg_version = QPNP_SCHG;
 		break;
 	case PMI8950:
-		chip->wa_flags |= SMBCHG_RESTART_WA;
 	case PMI8937:
 	/* fall through */
 	case PMI8940:
@@ -7507,7 +7504,6 @@ static int smbchg_check_chg_version(struct smbchg_chip *chip)
 	case PMI8996:
 		chip->wa_flags |= SMBCHG_CC_ESR_WA
 				| SMBCHG_FLASH_ICL_DISABLE_WA
-				| SMBCHG_RESTART_WA
 				| SMBCHG_FLASH_BUCK_SWITCH_FREQ_WA;
 		use_pmi8996_tables(chip);
 		chip->schg_version = QPNP_SCHG;
@@ -7611,55 +7607,6 @@ unlock:
 	set_property_on_fg(chip, POWER_SUPPLY_PROP_STATUS,
 			get_prop_batt_status(chip));
 	mutex_unlock(&chip->usb_status_lock);
-}
-
-static void rerun_hvdcp_det_if_necessary(struct smbchg_chip *chip)
-{
-	enum power_supply_type usb_supply_type;
-	char *usb_type_name;
-	int rc;
-
-	if (!(chip->wa_flags & SMBCHG_RESTART_WA))
-		return;
-
-	read_usb_type(chip, &usb_type_name, &usb_supply_type);
-	if (usb_supply_type == POWER_SUPPLY_TYPE_USB_DCP
-		&& !is_hvdcp_present(chip)) {
-		pr_smb(PR_STATUS, "DCP found rerunning APSD\n");
-		rc = vote(chip->usb_icl_votable,
-				CHG_SUSPEND_WORKAROUND_ICL_VOTER, true, 300);
-		if (rc < 0)
-			pr_err("Couldn't vote for 300mA for suspend wa, going ahead rc=%d\n",
-					rc);
-
-		rc = rerun_apsd(chip);
-		if (rc)
-			pr_err("APSD rerun failed rc=%d\n", rc);
-
-		read_usb_type(chip, &usb_type_name, &usb_supply_type);
-		if (usb_supply_type != POWER_SUPPLY_TYPE_USB_DCP) {
-			msleep(500);
-			pr_smb(PR_STATUS, "Rerun APSD as type !=DCP\n");
-
-			rc = rerun_apsd(chip);
-			if (rc)
-				pr_err("APSD rerun failed rc=%d\n", rc);
-		}
-
-		rc = vote(chip->usb_icl_votable,
-				CHG_SUSPEND_WORKAROUND_ICL_VOTER, false, 0);
-		if (rc < 0)
-			pr_err("Couldn't vote for 0 for suspend wa, going ahead rc=%d\n",
-					rc);
-
-		/* Schedule work for HVDCP detection */
-		if (!chip->hvdcp_not_supported) {
-			cancel_delayed_work_sync(&chip->hvdcp_det_work);
-			smbchg_stay_awake(chip, PM_DETECT_HVDCP);
-			schedule_delayed_work(&chip->hvdcp_det_work,
-					msecs_to_jiffies(HVDCP_NOTIFY_MS));
-		}
-	}
 }
 
 static struct smbchg_chip *the_chip;
@@ -8178,7 +8125,6 @@ static int smbchg_probe(struct platform_device *pdev)
 		goto remove_sysfs;
 	}
 
-	rerun_hvdcp_det_if_necessary(chip);
 
 	update_usb_status(chip, is_usb_present(chip), false);
 	dump_regs(chip);
