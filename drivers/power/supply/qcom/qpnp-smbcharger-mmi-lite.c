@@ -3212,6 +3212,8 @@ static int smbchg_otg_regulator_enable(struct regulator_dev *rdev)
 	else
 		chip->otg_enable_time = ktime_get();
 	pr_smb(PR_STATUS, "Enabling OTG Boost\n");
+	if (chip->usb_psy)
+		power_supply_changed(chip->usb_psy);
 	return rc;
 }
 
@@ -3232,6 +3234,8 @@ static int smbchg_otg_regulator_disable(struct regulator_dev *rdev)
 	smbchg_otg_pulse_skip_disable(chip, REASON_OTG_ENABLED, false);
 	smbchg_icl_loop_disable_check(chip);
 	pr_smb(PR_STATUS, "Disabling OTG Boost\n");
+	if (chip->usb_psy)
+		power_supply_changed(chip->usb_psy);
 	return rc;
 }
 
@@ -4446,6 +4450,9 @@ static int smbchg_usb_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_PRESENT:
 		val->intval = chip->usb_present;
 		break;
+	case POWER_SUPPLY_PROP_USB_OTG:
+		val->intval = chip->chg_otg_enabled;
+		break;
 	case POWER_SUPPLY_PROP_ONLINE:
 		val->intval = chip->usb_online;
 		break;
@@ -4523,6 +4530,7 @@ static enum power_supply_property smbchg_usb_properties[] = {
 	POWER_SUPPLY_PROP_HEALTH,
 	POWER_SUPPLY_PROP_SDP_CURRENT_MAX,
 	POWER_SUPPLY_PROP_VOLTAGE_MAX,
+	POWER_SUPPLY_PROP_USB_OTG,
 };
 
 #define CHARGE_OUTPUT_VTG_RATIO		840
