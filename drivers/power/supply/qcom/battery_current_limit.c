@@ -23,6 +23,8 @@
 #include <linux/power_supply.h>
 #include <linux/workqueue.h>
 
+#define BCL_RETRY_MS		1000
+
 enum bcl_device_mode {
 	BCL_DEVICE_DISABLED = 0,
 	BCL_DEVICE_ENABLED,
@@ -48,7 +50,7 @@ struct bcl_context {
 	struct bcl_threshold vbat_low_thresh;
 	struct bcl_threshold vbat_high_thresh;
 	struct power_supply *psy;
-	struct work_struct mitigate_work;
+	struct delayed_work mitigate_work;
 	struct notifier_block cpufreq_nb;
 };
 
@@ -79,9 +81,10 @@ static void bcl_update_cpu_freq(void)
 	put_online_cpus();
 }
 
-static void bcl_handle_hotplug(void)
+static bool bcl_handle_hotplug(void)
 {
 	u32 request = 0;
+	bool retry = false;
 	struct device *dev;
 	int cpu;
 
@@ -99,23 +102,45 @@ static void bcl_handle_hotplug(void)
 		if (!dev)
 			continue;
 		if (request & BIT(cpu)) {
-			if (cpu_online(cpu) && !device_offline(dev))
-				bcl_offlined |= BIT(cpu);
+			if (cpu_online(cpu)) {
+				if (!device_offline(dev))
+					bcl_offlined |= BIT(cpu);
+				else
+					retry = true;
+			}
 		} else if (bcl_offlined & BIT(cpu)) {
 			/* only bring back what was taken offline here */
-			if (device_online(dev) < 0)
-				pr_err("Couldn't online CPU%d\n", cpu);
-			else
+			int ret = device_online(dev);
+
+			/*
+			 * 1 means already online. A refusal by the thermal
+			 * driver is a positive notifier value.
+			 */
+			if (ret && ret != 1) {
+				pr_err_ratelimited("Couldn't online CPU%d. err:%d\n",
+						   cpu, ret);
+				retry = true;
+			} else {
 				bcl_offlined &= ~BIT(cpu);
+			}
 		}
 	}
 	unlock_device_hotplug();
+
+	return retry;
+}
+
+/* the freezable queue keeps the CPU hotplug out of suspend and resume */
+static void bcl_queue_mitigation(unsigned long delay)
+{
+	mod_delayed_work(system_freezable_wq, &gbcl->mitigate_work, delay);
 }
 
 static void bcl_mitigate_work(struct work_struct *work)
 {
 	bcl_update_cpu_freq();
-	bcl_handle_hotplug();
+	if (bcl_handle_hotplug())
+		bcl_queue_mitigation(msecs_to_jiffies(BCL_RETRY_MS));
 }
 
 static int bcl_cpu_prepare(unsigned int cpu)
@@ -155,7 +180,7 @@ static void bcl_power_supply_callback(struct power_supply *psy)
 	if (soc_state == bcl_soc_state)
 		return;
 	bcl_soc_state = soc_state;
-	schedule_work(&gbcl->mitigate_work);
+	bcl_queue_mitigation(0);
 }
 
 static void bcl_periph_ibat_notify(enum bcl_trip_type type, int trip_temp,
@@ -163,7 +188,7 @@ static void bcl_periph_ibat_notify(enum bcl_trip_type type, int trip_temp,
 {
 	bcl_ibat_state = (type == BCL_HIGH_TRIP) ?
 				BCL_HIGH_THRESHOLD : BCL_LOW_THRESHOLD;
-	schedule_work(&gbcl->mitigate_work);
+	bcl_queue_mitigation(0);
 }
 
 static void bcl_periph_vbat_notify(enum bcl_trip_type type, int trip_temp,
@@ -171,7 +196,7 @@ static void bcl_periph_vbat_notify(enum bcl_trip_type type, int trip_temp,
 {
 	bcl_vph_state = (type == BCL_HIGH_TRIP) ?
 				BCL_HIGH_THRESHOLD : BCL_LOW_THRESHOLD;
-	schedule_work(&gbcl->mitigate_work);
+	bcl_queue_mitigation(0);
 }
 
 static void bcl_mode_set(enum bcl_device_mode mode)
@@ -212,7 +237,7 @@ static void bcl_mode_set(enum bcl_device_mode mode)
 		bcl_soc_state = BCL_THRESHOLD_DISABLED;
 		bcl_vph_state = BCL_THRESHOLD_DISABLED;
 		bcl_ibat_state = BCL_THRESHOLD_DISABLED;
-		schedule_work(&bcl->mitigate_work);
+		bcl_queue_mitigation(0);
 	}
 unlock:
 	mutex_unlock(&bcl->mode_lock);
@@ -342,7 +367,7 @@ static int bcl_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	bcl->dev = &pdev->dev;
 	mutex_init(&bcl->mode_lock);
-	INIT_WORK(&bcl->mitigate_work, bcl_mitigate_work);
+	INIT_DELAYED_WORK(&bcl->mitigate_work, bcl_mitigate_work);
 
 	ret = bcl_get_devicetree_data(bcl);
 	if (ret) {
