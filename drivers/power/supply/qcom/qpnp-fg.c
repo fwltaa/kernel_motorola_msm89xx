@@ -8925,7 +8925,7 @@ static int fg_probe(struct platform_device *pdev)
 	unsigned int base;
 	u8 subtype, reg;
 	int rc = 0;
-	struct power_supply_config bms_psy_cfg;
+	struct power_supply_config bms_psy_cfg = {};
 
 	if (!pdev) {
 		pr_err("no valid spmi pointer\n");
