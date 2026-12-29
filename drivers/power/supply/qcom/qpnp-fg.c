@@ -9125,13 +9125,14 @@ static int fg_probe(struct platform_device *pdev)
 	bms_psy_cfg.supplied_to = fg_supplicants;
 	bms_psy_cfg.num_supplicants =  ARRAY_SIZE(fg_supplicants);
 	bms_psy_cfg.of_node = NULL;
-	chip->bms_psy = devm_power_supply_register(chip->dev,
+	chip->bms_psy = power_supply_register(chip->dev,
 			&chip->bms_psy_d,
 			&bms_psy_cfg);
 	if (IS_ERR(chip->bms_psy)) {
 		pr_err("batt failed to register rc = %ld\n",
 				PTR_ERR(chip->bms_psy));
-		goto of_init_fail;
+		rc = PTR_ERR(chip->bms_psy);
+		goto cancel_work;
 	}
 	chip->power_supply_registered = true;
 	/*
