@@ -306,6 +306,9 @@ struct smbchg_chip {
 	struct delayed_work		vfloat_adjust_work;
 	struct delayed_work		hvdcp_det_work;
 	struct delayed_work		usb_insertion_work;
+	struct delayed_work		apsd_resync_work;
+	struct mutex			apsd_lock;
+	int				apsd_resync_retries;
 	struct delayed_work		heartbeat_work;
 	spinlock_t			sec_access_lock;
 	struct mutex			therm_lvl_lock;
@@ -4323,10 +4326,14 @@ static int rerun_apsd(struct smbchg_chip *chip)
 {
 	int rc = 0;
 
+	mutex_lock(&chip->apsd_lock);
 	chip->hvdcp_3_det_ignore_uv = true;
 
 	if (chip->schg_version == QPNP_SCHG_LITE) {
 		pr_smb(PR_STATUS, "Re-running APSD\n");
+		/* unplugged meanwhile: nothing would ever complete */
+		if (!is_usb_present(chip))
+			goto out;
 		reinit_completion(&chip->src_det_raised);
 		reinit_completion(&chip->usbin_uv_lowered);
 		reinit_completion(&chip->src_det_lowered);
@@ -4378,6 +4385,13 @@ static int rerun_apsd(struct smbchg_chip *chip)
 
 out:
 	chip->hvdcp_3_det_ignore_uv = false;
+	mutex_unlock(&chip->apsd_lock);
+
+	/* the interrupts were ignored: look at the cable again */
+	if (chip->schg_version == QPNP_SCHG_LITE) {
+		chip->apsd_resync_retries = 0;
+		schedule_delayed_work(&chip->apsd_resync_work, 0);
+	}
 	return rc;
 }
 
@@ -7463,12 +7477,11 @@ static int smbchg_check_chg_version(struct smbchg_chip *chip)
 }
 
 #define SDP_ENUMERATED_MA	500
+#define SDP_GADGET_STOP_MS	100
 static void smbchg_usb_insertion_work(struct work_struct *work)
 {
 	struct smbchg_chip *chip = container_of(work, struct smbchg_chip,
 						usb_insertion_work.work);
-	enum power_supply_type type;
-	char *type_name;
 
 	mutex_lock(&chip->usb_status_lock);
 
@@ -7481,23 +7494,72 @@ static void smbchg_usb_insertion_work(struct work_struct *work)
 
 	/* release D+/D- from the gadget for the detection */
 	extcon_set_state_sync(chip->extcon, EXTCON_USB, false);
+	/* the PHY only goes to high-Z when the regulator is enabled again */
+	msleep(SDP_GADGET_STOP_MS);
+	smbchg_request_dpdm(chip, false);
+	smbchg_request_dpdm(chip, true);
+	mutex_unlock(&chip->usb_status_lock);
+
+	/* smbchg_apsd_resync_work() applies the result */
 	if (rerun_apsd(chip))
 		pr_err("APSD rerun failed\n");
+	return;
 
-	/* the interrupts are ignored during the rerun: apply the result */
-	if (!is_usb_present(chip)) {
-		chip->usb_present = false;
-		handle_usb_removal(chip);
+unlock:
+	mutex_unlock(&chip->usb_status_lock);
+}
+
+#define APSD_RESYNC_RETRIES	5
+#define APSD_RESYNC_MS		1000
+static void smbchg_apsd_resync_work(struct work_struct *work)
+{
+	struct smbchg_chip *chip = container_of(work, struct smbchg_chip,
+						apsd_resync_work.work);
+	enum power_supply_type type;
+	char *type_name;
+
+	/* wait for a rerun in progress; do not nest the two locks */
+	mutex_lock(&chip->apsd_lock);
+	mutex_unlock(&chip->apsd_lock);
+
+	mutex_lock(&chip->usb_status_lock);
+
+	if (!is_usb_present(chip) && !mutex_is_locked(&chip->apsd_lock)) {
+		if (chip->usb_present) {
+			chip->usb_present = false;
+			handle_usb_removal(chip);
+		}
 		goto unlock;
 	}
 
 	read_usb_type(chip, &type_name, &type);
-	if (type == POWER_SUPPLY_TYPE_USB)
-		extcon_set_state_sync(chip->extcon, EXTCON_USB, true);
-	else
-		handle_usb_insertion(chip);
+
+	/* another rerun started: what was just read means nothing */
+	if (mutex_is_locked(&chip->apsd_lock)) {
+		schedule_delayed_work(&chip->apsd_resync_work,
+				msecs_to_jiffies(APSD_RESYNC_MS));
+		goto unlock;
+	}
+
+	if (type == POWER_SUPPLY_TYPE_UNKNOWN) {
+		/* still detecting: applying it would vote 0 mA */
+		if (chip->apsd_resync_retries++ < APSD_RESYNC_RETRIES)
+			schedule_delayed_work(&chip->apsd_resync_work,
+					msecs_to_jiffies(APSD_RESYNC_MS));
+		else if (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB ||
+			 chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_CDP)
+			extcon_set_state_sync(chip->extcon, EXTCON_USB, true);
+		goto unlock;
+	}
+
+	if (type != POWER_SUPPLY_TYPE_USB && type != POWER_SUPPLY_TYPE_USB_CDP)
+		extcon_set_state_sync(chip->extcon, EXTCON_USB, false);
+	chip->usb_present = true;
+	handle_usb_insertion(chip);
 
 unlock:
+	set_property_on_fg(chip, POWER_SUPPLY_PROP_STATUS,
+			get_prop_batt_status(chip));
 	mutex_unlock(&chip->usb_status_lock);
 }
 
@@ -7865,6 +7927,7 @@ static int smbchg_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&chip->vfloat_adjust_work, smbchg_vfloat_adjust_work);
 	INIT_DELAYED_WORK(&chip->hvdcp_det_work, smbchg_hvdcp_det_work);
 	INIT_DELAYED_WORK(&chip->usb_insertion_work, smbchg_usb_insertion_work);
+	INIT_DELAYED_WORK(&chip->apsd_resync_work, smbchg_apsd_resync_work);
 	INIT_DELAYED_WORK(&chip->heartbeat_work,
 			  smbchg_heartbeat_work);
 	init_completion(&chip->src_det_lowered);
@@ -7904,6 +7967,7 @@ static int smbchg_probe(struct platform_device *pdev)
 	mutex_init(&chip->taper_irq_lock);
 	mutex_init(&chip->pm_lock);
 	mutex_init(&chip->usb_status_lock);
+	mutex_init(&chip->apsd_lock);
 	device_init_wakeup(chip->dev, true);
 
 	rc = smbchg_parse_peripherals(chip);
@@ -8118,6 +8182,7 @@ static int smbchg_remove(struct platform_device *pdev)
 
 	unregister_reboot_notifier(&chip->reboot_nb);
 	cancel_delayed_work_sync(&chip->usb_insertion_work);
+	cancel_delayed_work_sync(&chip->apsd_resync_work);
 	cancel_delayed_work_sync(&chip->heartbeat_work);
 	device_remove_file(chip->dev, &dev_attr_force_demo_mode);
 	device_remove_file(chip->dev, &dev_attr_factory_image_mode);
