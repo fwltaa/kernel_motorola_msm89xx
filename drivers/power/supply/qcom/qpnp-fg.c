@@ -4471,7 +4471,7 @@ static int fg_restore_soc(struct fg_chip *chip)
 	return rc;
 }
 
-#define ESR_MAX				300000
+#define ESR_MAX				1000000
 #define ESR_MIN				5000
 #define NOM_CAP_REG			0x4F4
 #define CAPACITY_DELTA_DECIPCT		500
