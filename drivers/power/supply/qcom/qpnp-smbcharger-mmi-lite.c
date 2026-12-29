@@ -7565,6 +7565,8 @@ static void smbchg_usb_insertion_work(struct work_struct *work)
 	return;
 
 unlock:
+	/* nothing to rerun: let the heartbeat check the cable again */
+	chip->apsd_rerun_cnt = 0;
 	mutex_unlock(&chip->usb_status_lock);
 }
 
