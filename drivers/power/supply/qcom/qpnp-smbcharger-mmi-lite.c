@@ -7437,7 +7437,6 @@ static int smbchg_check_chg_version(struct smbchg_chip *chip)
 	case PMI8937:
 	/* fall through */
 	case PMI8940:
-		chip->wa_flags |= SMBCHG_BATT_OV_WA;
 		if (pmic_rev_id->rev4 < 2) /* PMI8950 1.0 */ {
 			chip->wa_flags |= SMBCHG_AICL_DEGLITCH_WA;
 		} else	{ /* rev > PMI8950 v1.0 */
