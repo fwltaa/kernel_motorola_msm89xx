@@ -23,6 +23,7 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/ctype.h>
+#include <linux/io.h>
 #include <linux/dma-contiguous.h>
 #include <linux/dma-mapping.h>
 #include <linux/mmi_annotate.h>
@@ -140,8 +141,8 @@ static int mmi_annotate_probe(struct platform_device *pdev)
 		goto err;
 	}
 
-	persist_data = dma_remap(dev, NULL, pdata->mem_address,
-					pdata->mem_size, 0);
+	persist_data = memremap(pdata->mem_address, pdata->mem_size,
+					MEMREMAP_WC);
 	if (!persist_data) {
 		dev_err(dev, "Cannot remap buffer %pa size %zx\n",
 				&pdata->mem_address, pdata->mem_size);
