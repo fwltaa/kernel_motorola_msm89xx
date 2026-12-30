@@ -34,7 +34,9 @@
 #include <dsp/q6common.h>
 #include <dsp/audio_cal_utils.h>
 /* SMART_AMP start */
+#ifdef CONFIG_SMART_AMP
 #include <dsp/smart_amp.h>
+#endif
 /* SMART_AMP end */
 
 #include "msm-pcm-routing-v2.h"
