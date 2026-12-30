@@ -3,6 +3,8 @@
 #
 menuconfig TOUCHSCREEN_FOCALTECH_MMI
 	bool "Focaltech touchscreen in MMI revision"
+	depends on MMI_BOOT_INFO
+	depends on !TOUCHSCREEN_FTS
 	help
 	  Say Y here if you have a Focaltech touchscreen connected
 	  to your system.
