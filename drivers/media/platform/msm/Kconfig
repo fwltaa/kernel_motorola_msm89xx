@@ -16,5 +16,7 @@ if MSMB_CAMERA
        source "drivers/media/platform/msm/camera_v2/Kconfig"
 endif # MSMB_CAMERA
 
+source "techpack/camera_v2-legacy/Kconfig"
+
 source "drivers/media/platform/msm/cvp/Kconfig"
 source "drivers/media/platform/msm/npu/Kconfig"
