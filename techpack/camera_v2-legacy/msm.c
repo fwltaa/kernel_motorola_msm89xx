@@ -1419,6 +1419,7 @@ video_fail:
 	kzfree(pvdev);
 pvdev_fail:
 	kzfree(msm_v4l2_dev);
+	msm_v4l2_dev = NULL;
 probe_end:
 	return rc;
 }
