@@ -25,6 +25,8 @@
 		qcom,noise-rjct-scl = <0>;
 		qcom,noise-rjct-sda = <0>;
 		qcom,master-id = <84>;
+		interconnects = <&pcnoc MAS_BLSP_2 &bimc SLV_EBI>;
+		interconnect-names = "blsp-ddr";
 		dmas = <&dma_blsp2 4 64 0x20000020 0x20>,
 			<&dma_blsp2 5 32 0x20000020 0x20>;
 		dma-names = "tx", "rx";
@@ -51,6 +53,8 @@
 		qcom,noise-rjct-scl = <0>;
 		qcom,noise-rjct-sda = <0>;
 		qcom,master-id = <84>;
+		interconnects = <&pcnoc MAS_BLSP_2 &bimc SLV_EBI>;
+		interconnect-names = "blsp-ddr";
 		dmas = <&dma_blsp2 8 64 0x20000020 0x20>,
 			<&dma_blsp2 9 32 0x20000020 0x20>;
 		dma-names = "tx", "rx";
