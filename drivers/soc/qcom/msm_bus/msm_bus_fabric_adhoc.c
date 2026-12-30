@@ -1124,7 +1124,7 @@ static int msm_bus_device_probe(struct platform_device *pdev)
 
 	if (IS_ERR_OR_NULL(pdata)) {
 		MSM_BUS_ERR("No platform data found");
-		ret = -ENODATA;
+		ret = IS_ERR(pdata) ? PTR_ERR(pdata) : -ENODATA;
 		goto exit_device_probe;
 	}
 

@@ -539,7 +539,7 @@ static int get_bus_node_device_data(
 				"%s:Failed to get bus clk for bus%d ctx%d\n",
 				__func__, node_device->node_info->id,
 								DUAL_CTX);
-			ret = (PTR_ERR(node_device->clk[DUAL_CTX].clk));
+			ret = IS_ERR(clk) ? PTR_ERR(clk) : -ENXIO;
 			return ret;
 		}
 
@@ -690,7 +690,7 @@ struct msm_bus_device_node_registration
 	struct device_node *of_node, *child_node;
 	struct msm_bus_device_node_registration *pdata;
 	unsigned int i = 0, j;
-	unsigned int ret;
+	int ret;
 
 	if (!pdev) {
 		pr_err("Error: Null platform device\n");
@@ -754,6 +754,8 @@ struct msm_bus_device_node_registration
 
 node_reg_err_1:
 	devm_kfree(&pdev->dev, pdata->info);
+	devm_kfree(&pdev->dev, pdata);
+	return ERR_PTR(ret);
 node_reg_err:
 	devm_kfree(&pdev->dev, pdata);
 	pdata = NULL;
