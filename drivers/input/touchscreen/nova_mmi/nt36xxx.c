@@ -34,9 +34,8 @@
 #include <linux/irq.h>
 #include <linux/gpio.h>
 #include <linux/proc_fs.h>
-#include <asm/uaccess.h>
+#include <linux/uaccess.h>
 #include <linux/input/mt.h>
-#include <linux/wakelock.h>
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
 
@@ -1738,12 +1737,12 @@ static int ps_get_state(struct power_supply *psy, bool *present)
 
 	retval = power_supply_get_property(psy, POWER_SUPPLY_PROP_PRESENT, &pval);
 	if (retval) {
-		NVT_LOG("[usb]%s psy get property failed\n", psy->name);
+		NVT_LOG("[usb]%s psy get property failed\n", psy->desc->name);
 		return retval;
 	}
 
 	*present = (pval.intval) ? true : false;
-	NVT_LOG("[usb]%s is %s\n", psy->name, (*present) ? "present" : "not present");
+	NVT_LOG("[usb]%s is %s\n", psy->desc->name, (*present) ? "present" : "not present");
 	return 0;
 }
 
@@ -1753,9 +1752,9 @@ static int power_notifier_callback(struct notifier_block *self, unsigned long ev
 	bool present;
 	int retval;
 
-	if ((event == PSY_EVENT_PROP_ADDED || event == PSY_EVENT_PROP_CHANGED)
-		&& psy && psy->get_property && psy->name &&
-		!strncmp(psy->name, "usb", sizeof("usb"))) {
+	if (event == PSY_EVENT_PROP_CHANGED
+		&& psy && psy->desc->get_property && psy->desc->name &&
+		!strncmp(psy->desc->name, "usb", sizeof("usb"))) {
 		NVT_LOG("[usb]ps notification: event = %lu\n", event);
 
 		retval = ps_get_state(psy, &present);
