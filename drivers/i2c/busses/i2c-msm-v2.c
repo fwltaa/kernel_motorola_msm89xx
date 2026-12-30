@@ -1590,7 +1590,7 @@ static int i2c_msm_clk_path_postponed_register(struct i2c_msm_ctrl *ctrl)
 	int ret = 0;
 
 	ctrl->rsrcs.icc_path =
-		icc_get(&ctrl->adapter.dev, ctrl->rsrcs.mstr_id, DST_ID);
+		of_icc_get(ctrl->dev, "blsp-ddr");
 
 	if (IS_ERR_OR_NULL(ctrl->rsrcs.icc_path)) {
 		ret = ctrl->rsrcs.icc_path ?
