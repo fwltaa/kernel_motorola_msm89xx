@@ -198,8 +198,13 @@
 		 * The ordering of these devices is important to boot time
 		 * for iot projects.
 		 */
-		smem: qcom,smem@86300000 {};
+		apcs: syscon@0b011008 {};
+		tcsr_mutex_block: syscon@01905000 {};
+		tcsr_mutex: hwlock {};
+		rpm_msg_ram: memory@60000 {};
+		smem {};
 		rpm_bus: qcom,rpm-smd {};
+		smd {};
 		clock_gcc: qcom,gcc@1800000 {};
 		ad_hoc_bus: ad-hoc-bus@580000 {};
 		tlmm: pinctrl@1000000 {};
