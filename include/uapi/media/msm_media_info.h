@@ -2,9 +2,13 @@
 #ifndef __MSM_MEDIA_INFO_H__
 #define __MSM_MEDIA_INFO_H__
 
-/* Match the NV12/NV21 layout used by the 5.4 VIDC driver on both ABIs. */
-#define NV12_STRIDE_ALIGNMENT 512
-#define NV12_SCANLINE_ALIGNMENT 512
+#include <asm/bitsperlong.h>
+
+
+#define NV12_STRIDE_ALIGNMENT 128
+#define NV12_SCANLINE_ALIGNMENT 32
+
+#define UBWC_EXTRA_SIZE 16384 /* 16*1024 extra size */
 
 /* Width and Height should be multiple of 16 */
 #define INTERLACE_WIDTH_MAX 1920
@@ -1235,7 +1239,7 @@ invalid_input:
 static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 	unsigned int width, unsigned int height)
 {
-	unsigned int size = 0;
+	unsigned int size = 0, uv_alignment = 0;
 	unsigned int y_plane, uv_plane, y_stride,
 		uv_stride, y_sclines, uv_sclines;
 	unsigned int y_ubwc_plane = 0, uv_ubwc_plane = 0;
@@ -1259,11 +1263,24 @@ static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 	switch (color_fmt) {
 	case COLOR_FMT_NV21:
 	case COLOR_FMT_NV12:
+		uv_alignment = 4096;
+		y_plane = y_stride * y_sclines;
+		uv_plane = uv_stride * uv_sclines + uv_alignment;
+		/* room for the decoder's extradata, 16K or 8 lines */
+		size = y_plane + uv_plane +
+			(8 * y_stride > 16 * 1024 ? 8 * y_stride : 16 * 1024);
+		size = MSM_MEDIA_ALIGN(size, 4096);
+
+		/* Additional size to cover last row of non-aligned frame */
+		if (width >= 2400 && height >= 2400)
+			size += MSM_MEDIA_ALIGN(width, 512) * 512;
+		break;
 	case COLOR_FMT_P010:
 	case COLOR_FMT_NV12_512:
 	case COLOR_FMT_NV12_128:
+		uv_alignment = 4096;
 		y_plane = y_stride * y_sclines;
-		uv_plane = uv_stride * uv_sclines;
+		uv_plane = uv_stride * uv_sclines + uv_alignment;
 		size = y_plane + uv_plane;
 		break;
 	case COLOR_FMT_NV12_UBWC:
@@ -1289,7 +1306,7 @@ static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 			uv_meta_plane = MSM_MEDIA_ALIGN(uv_meta_stride *
 				uv_meta_scanlines, 4096);
 			size = (y_ubwc_plane + uv_ubwc_plane + y_meta_plane +
-				uv_meta_plane)*2;
+				uv_meta_plane)*2+(64 * y_stride);
 		} else {
 			y_sclines = VENUS_Y_SCANLINES(color_fmt, height);
 			y_ubwc_plane =
@@ -1306,8 +1323,9 @@ static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 			uv_meta_plane = MSM_MEDIA_ALIGN(uv_meta_stride *
 				uv_meta_scanlines, 4096);
 			size = (y_ubwc_plane + uv_ubwc_plane + y_meta_plane +
-				uv_meta_plane);
+				uv_meta_plane)+(64 * y_stride);
 		}
+		size += UBWC_EXTRA_SIZE;
 		break;
 	case COLOR_FMT_NV12_BPP10_UBWC:
 		y_ubwc_plane = MSM_MEDIA_ALIGN(y_stride * y_sclines, 4096);
