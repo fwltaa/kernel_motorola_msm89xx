@@ -1,6 +1,9 @@
-name: Umbra kernel
+name: Vanadium kernel
 
 on:
+  push:
+    branches:
+      - 5.4.302-WIP
   workflow_dispatch:
 
 permissions:
