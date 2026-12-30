@@ -323,7 +323,7 @@ static int msm_spi_clk_path_postponed_register(struct msm_spi *dd)
 	int ret = 0;
 
 	dd->icc_path =
-		icc_get(dd->dev, dd->pdata->master_id, DST_ID);
+		of_icc_get(dd->dev, "blsp-ddr");
 
 	if (IS_ERR_OR_NULL(dd->icc_path)) {
 		ret = dd->icc_path ?
