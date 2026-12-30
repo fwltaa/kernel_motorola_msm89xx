@@ -22,4 +22,13 @@
 	vbus_dwc3-supply = <&smbcharger_charger_otg>;
 	dpdm-supply = <&qusb_phy>;
 	extcon = <&qpnp_smbcharger>;
+	interrupts = <GIC_SPI 136 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SPI 220 IRQ_TYPE_LEVEL_HIGH>,
+			<GIC_SPI 134 IRQ_TYPE_LEVEL_HIGH>;
+
+	dwc3@7000000 {
+		maximum-speed = "high-speed";
+		snps,dis_u2_susphy_quirk;
+		snps,dis_enblslpm_quirk;
+	};
 };
