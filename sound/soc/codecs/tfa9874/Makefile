@@ -16,19 +16,14 @@
 #TFA_DEBUG=1
 
 # add version number derived from Git
-ifeq ($(KDIR),)
 PLMA_HOSTSW_DIR=$(realpath -f $(srctree)/$(src))
-else
-PLMA_HOSTSW_DIR=$(realpath -f $(src))
-endif
-GIT_VERSION=$(shell cd $(PLMA_HOSTSW_DIR); git describe --tags --dirty --match "v[0-9]*.[0-9]*.[0-9]*")
-EXTRA_CFLAGS += -DTFA98XX_GIT_VERSIONS=\"$(GIT_VERSION)\"
+GIT_VERSION=$(shell cd $(PLMA_HOSTSW_DIR) && git describe --tags --dirty --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null)
+ccflags-y += -DTFA98XX_GIT_VERSIONS=\"$(GIT_VERSION)\"
 
 # debugging support (also enables trace_printk)
-EXTRA_CFLAGS += -DDEBUG -DTFA9874_NONDSP_STEREO
+ccflags-y += -DDEBUG -DTFA9874_NONDSP_STEREO
 
-EXTRA_CFLAGS += -I$(src)/inc
-EXTRA_CFLAGS += -Werror
+ccflags-y += -I$(srctree)/$(src)/inc
 
 snd-soc-tfa9874-objs += tfa98xx.o
 snd-soc-tfa9874-objs += tfa_container.o
@@ -36,7 +31,7 @@ snd-soc-tfa9874-objs += tfa_dsp.o
 snd-soc-tfa9874-objs += tfa_init.o
 
 ifdef TFA_DEBUG
-EXTRA_CFLAGS += -DTFA_DEBUG -DDEBUG
+ccflags-y += -DTFA_DEBUG -DDEBUG
 snd-soc-tfa9874-objs += tfa_debug.o
 endif
 
