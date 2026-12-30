@@ -106,15 +106,12 @@ FSC_U8 loopCounter = 0;		// Used to count the number of Unattach<->AttachWait lo
 static USBTypeCCurrent toggleCurrent;	// Current used for toggle state machine
 USBTypeCCurrent SourceCurrent;	// Variable to indicate the current capability we are broadcasting
 
-struct power_supply usbc_psy;
-/* Flag to indicate Data lines on USB are disabled */
-static bool usbDataDisabled;
+struct power_supply_desc usbc_psy;
+struct power_supply *usbc_psy_dev;
 FSC_U32 gRequestOpCurrent = 400;/*set default 4000mA*/
 FSC_U32 gRequestOpVoltage = 100;/*set default 100*50mv*/
 #define VOLTAGE_50MV 50000
 #define VOLTAGE_9V 9000000
-static regMask_t Mask;
-static regMaskAdv_t MaskAdv;
 
 const char *fusb_state_string(ConnectionState state)
 {
@@ -181,18 +178,10 @@ int fusb_power_supply_set_property(struct power_supply *psy,
 		gRequestOpCurrent = val->intval/10000;
 		core_send_sink_request();
 		return 0;
-	case POWER_SUPPLY_PROP_DISABLE_USB:
-		usbDataDisabled = !!val->intval;
-		break;
-	case POWER_SUPPLY_PROP_WAKEUP:
-		platform_run_wake_thread();
-		break;
-	case POWER_SUPPLY_PROP_MASK_INT:
-		return 0;
 	default:
 		return -EINVAL;
 	}
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(psy);
 	return 0;
 }
 
@@ -204,9 +193,6 @@ int fusb_power_supply_is_writeable(struct power_supply *psy,
 	switch (prop) {
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
-	case POWER_SUPPLY_PROP_DISABLE_USB:
-	case POWER_SUPPLY_PROP_MASK_INT:
-	case POWER_SUPPLY_PROP_WAKEUP:
 		rc = 1;
 		break;
 	default:
@@ -254,21 +240,7 @@ int fusb_power_supply_get_property(struct power_supply *psy,
 		val->intval = gChargerAuthenticated;
 		break;
 	case POWER_SUPPLY_PROP_TYPE:
-		val->intval = psy->type;
-		break;
-	case POWER_SUPPLY_PROP_DISABLE_USB:
-		val->intval = usbDataDisabled;
-		break;
-	case POWER_SUPPLY_PROP_WAKEUP:
-		val->intval = 0;
-		break;
-	case POWER_SUPPLY_PROP_MASK_INT:
-		DeviceRead(regMask, 1, &Mask.byte);
-		DeviceRead(regMaska, 1, &MaskAdv.byte[0]);
-		DeviceRead(regMaskb, 1, &MaskAdv.byte[1]);
-		val->intval = (Mask.byte << 16) |
-					(MaskAdv.byte[0] << 8) |
-					MaskAdv.byte[1];
+		val->intval = psy->desc->type;
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
 		if (gChargerAuthenticated)
@@ -285,7 +257,7 @@ int fusb_power_supply_get_property(struct power_supply *psy,
 		else
 			val->intval = gRequestOpVoltage*VOLTAGE_50MV;
 		break;
-	case POWER_SUPPLY_PROP_SWITCH_STATE:
+	case POWER_SUPPLY_PROP_TYPEC_CC_ORIENTATION:
 		if (blnCCPinIsCC1)
 			val->intval = 1;
 		else if (blnCCPinIsCC2)
@@ -870,7 +842,7 @@ void StateMachineAttachedSink(void)
         UpdateSinkCurrent();
 	if (SinkCurrentOld != SinkCurrent) {
 		FUSB_LOG("Type C Rp changed!Google dual port charger ?\n");
-		power_supply_changed(&usbc_psy);
+		power_supply_changed(usbc_psy_dev);
 	}
 }
 #endif // FSC_HAVE_SNK
@@ -1454,7 +1426,7 @@ struct fusb30x_chip *chip = fusb30x_GetChip();
 
 	StateTimer = T_TIMER_DISABLE;	// Disable the state timer, not used in this state
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 	platform_toggleAudioSwitch(fsa_lpm);
 	gChargerAuthenticated = FALSE;
 	gRequestOpVoltage = 100; /*Reset to default 100*50mv*/
@@ -1481,7 +1453,7 @@ void SetStateAttachWaitSink(void)
 	blnCCPinIsCC2 = FALSE;
 	StateTimer = T_TIMER_DISABLE;
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 
 }
 
@@ -1518,7 +1490,7 @@ void SetStateAttachWaitSource(void)
 
 	StateTimer = T_TIMER_DISABLE;	// Disable the state timer, not used in this state
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 }
 #endif // FSC_HAVE_SRC
 
@@ -1547,7 +1519,7 @@ void SetStateAttachWaitAccessory(void)
 
 	StateTimer = T_TIMER_DISABLE;	// Disable the state timer, not used in this state
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 }
 #endif // FSC_HAVE_ACCMODE
 
@@ -1572,7 +1544,7 @@ void SetStateAttachedSource(void)
 
 	platform_toggleAudioSwitch(fsa_usb_mode);
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC_SRC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 	if(chip->dual_role)
 		dual_role_instance_changed(chip->dual_role);
 }
@@ -1608,7 +1580,7 @@ void SetStateAttachedSink(void)
 	StateTimer = T_TIMER_DISABLE;	// Disable the state timer, not used in this state
 	platform_toggleAudioSwitch(fsa_usb_mode);
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC_SINK;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 }
 #endif // FSC_HAVE_SNK
 
@@ -1681,7 +1653,7 @@ void RoleSwapToAttachedSource(void)
 	PDFilterTimer = T_TIMER_DISABLE;	// Disable PD filter timer
 	platform_toggleAudioSwitch(fsa_usb_mode);
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC_SRC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 	platform_set_usb_host_enable(TRUE);
 	if(chip->dual_role)
 		dual_role_instance_changed(chip->dual_role);
@@ -1712,7 +1684,7 @@ void SetStateTryWaitSink(void)
 
 	StateTimer = T_TIMER_DISABLE;	// Set the state timer to disabled
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 
 }
 #endif // FSC_HAVE_DRP
@@ -1731,7 +1703,7 @@ void SetStateTrySource(void)
 
 	StateTimer = tDRPTry;	// Set the state timer to disabled
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 
 }
 #endif // FSC_HAVE_DRP
@@ -1751,7 +1723,7 @@ void SetStateTrySink(void)
 
 	StateTimer = tDRPTry;
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 
 }
 #endif /* (defined(FSC_HAVE_DRP) || (defined(FSC_HAVE_SNK) && defined(FSC_HAVE_ACCMODE))) */
@@ -1771,7 +1743,7 @@ void SetStateTryWaitSource(void)
 
 	StateTimer = tDRPTry;	// Disable the state timer, not used in this state
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 }
 #endif // FSC_HAVE_DRP
 
@@ -1790,7 +1762,7 @@ void SetStateDebugAccessorySource(void)
 
 	StateTimer = tOrientedDebug;	// Disable the state timer, not used in this state
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC_DBG;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 	platform_toggleAudioSwitch(fsa_usb_mode);
 }
 
@@ -1820,7 +1792,7 @@ void SetStateAudioAccessory(void)
 	} else
 		usbc_psy.type = POWER_SUPPLY_TYPE_USBC_AUDIO;
 	platform_toggleAudioSwitch(fsa_audio_mode);
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 }
 #endif /* FSC_HAVE_ACCMODE */
 
@@ -1848,7 +1820,7 @@ void SetStatePoweredAccessory(void)
 
 	StateTimer = tAMETimeout;
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 }
 
 void SetStateUnsupportedAccessory(void)
@@ -1868,7 +1840,7 @@ void SetStateUnsupportedAccessory(void)
 
 	StateTimer = T_TIMER_DISABLE;	// Disable the state timer, not used in this state
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC_UNSUPP;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 
 	platform_notify_unsupported_accessory();
 }
@@ -1894,7 +1866,7 @@ void SetStateUnattachedSource(void)	// Currently only implemented for transition
 	StateTimer = tTOG2;	// Disable the state timer, not used in this state
 
 	usbc_psy.type = POWER_SUPPLY_TYPE_USBC;
-	power_supply_changed(&usbc_psy);
+	power_supply_changed(usbc_psy_dev);
 }
 #endif // FSC_HAVE_SRC
 

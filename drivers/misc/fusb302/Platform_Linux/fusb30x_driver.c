@@ -54,13 +54,10 @@ enum power_supply_property fusb_power_supply_props[] = {
 	POWER_SUPPLY_PROP_AUTHENTIC,
 	POWER_SUPPLY_PROP_CURRENT_MAX,
 	POWER_SUPPLY_PROP_TYPE,
-	POWER_SUPPLY_PROP_DISABLE_USB,
-	POWER_SUPPLY_PROP_WAKEUP,
-	POWER_SUPPLY_PROP_MASK_INT,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
 	POWER_SUPPLY_PROP_VOLTAGE_MAX,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
-	POWER_SUPPLY_PROP_SWITCH_STATE,
+	POWER_SUPPLY_PROP_TYPEC_CC_ORIENTATION,
 };
 
 static enum dual_role_property fusb_drp_properties[] = {
@@ -241,10 +238,10 @@ static int fusb30x_probe(struct i2c_client *client,
 	usbc_psy.properties	= fusb_power_supply_props;
 	usbc_psy.num_properties	= ARRAY_SIZE(fusb_power_supply_props);
 	usbc_psy.property_is_writeable = fusb_power_supply_is_writeable;
-	ret = power_supply_register(&client->dev, &usbc_psy);
-	if (ret) {
+	usbc_psy_dev = power_supply_register(&client->dev, &usbc_psy, NULL);
+	if (IS_ERR(usbc_psy_dev)) {
 		dev_err(&client->dev, "failed: power supply register\n");
-		return ret;
+		return PTR_ERR(usbc_psy_dev);
 	}
 
 	if (IS_ENABLED(CONFIG_DUAL_ROLE_USB_INTF)) {
@@ -340,7 +337,7 @@ static int fusb30x_probe(struct i2c_client *client,
 		 "FUSB  %s - FUSB30X Driver loaded successfully!\n", __func__);
 	return ret;
 unregister_usbcpsy:
-	power_supply_unregister(&usbc_psy);
+	power_supply_unregister(usbc_psy_dev);
 	return ret;
 }
 
@@ -361,7 +358,7 @@ static int fusb30x_remove(struct i2c_client *client)
 	fusb_StopTimers();
 	fusb_GPIO_Cleanup();
 	fusb302_debug_remove();
-	power_supply_unregister(&usbc_psy);
+	power_supply_unregister(usbc_psy_dev);
 	if (IS_ENABLED(CONFIG_DUAL_ROLE_USB_INTF)) {
 		devm_dual_role_instance_unregister(
 			&client->dev, chip->dual_role);

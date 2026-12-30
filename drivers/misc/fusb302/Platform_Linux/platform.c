@@ -284,6 +284,14 @@ void platform_set_data_role(FSC_BOOL PolicyIsDFP)
 	
 	    // Optional: Control Data Direction
 }
+static void fusb_set_usb_prop(struct power_supply *psy,
+			      enum power_supply_property prop, int value)
+{
+	const union power_supply_propval val = { .intval = value };
+
+	power_supply_set_property(psy, prop, &val);
+}
+
 FSC_S32 platform_set_usb_device_enable(FSC_BOOL blnEnable)
 {
 	struct power_supply *usb_psy = power_supply_get_by_name("usb");
@@ -295,23 +303,18 @@ FSC_S32 platform_set_usb_device_enable(FSC_BOOL blnEnable)
 	}
 
 	FUSB_LOG("Enable USB device mode for debug audio board %d", blnEnable);
+	/* 4.19 has no USB owner to claim, so only type and presence are set */
 	if (blnEnable) {
-		power_supply_set_usb_owner(usb_psy, PSY_USB_OWNER_USBC);
-		if (power_supply_get_usb_owner(usb_psy) == PSY_USB_OWNER_USBC) {
-			power_supply_set_supply_type(usb_psy,
-					POWER_SUPPLY_TYPE_USB);
-			power_supply_set_present(usb_psy, 1);
-			owner_requested = TRUE;
-		} else {
-			power_supply_put(usb_psy);
-			return -EBUSY;
-		}
+		fusb_set_usb_prop(usb_psy, POWER_SUPPLY_PROP_TYPE,
+				  POWER_SUPPLY_TYPE_USB);
+		fusb_set_usb_prop(usb_psy, POWER_SUPPLY_PROP_PRESENT, 1);
+		owner_requested = TRUE;
 	} else {
 		if (owner_requested) {
-			power_supply_set_supply_type(usb_psy,
-				POWER_SUPPLY_TYPE_UNKNOWN);
-			power_supply_set_present(usb_psy, 0);
-			power_supply_set_usb_owner(usb_psy, PSY_USB_OWNER_NONE);
+			fusb_set_usb_prop(usb_psy, POWER_SUPPLY_PROP_TYPE,
+					  POWER_SUPPLY_TYPE_UNKNOWN);
+			fusb_set_usb_prop(usb_psy, POWER_SUPPLY_PROP_PRESENT,
+					  0);
 			owner_requested = FALSE;
 		}
 	}
@@ -324,13 +327,9 @@ void platform_set_usb_host_enable(FSC_BOOL blnEnable)
 
 	FUSB_LOG("%s -  %d\n", __func__, blnEnable);
 	if (usb_psy) {
-		/* Take ownership of the USB lines first */
-		power_supply_set_usb_owner(usb_psy,
-			(blnEnable == TRUE ? PSY_USB_OWNER_USBC :
-						PSY_USB_OWNER_NONE));
-		power_supply_set_usb_otg(usb_psy,
-			(blnEnable == TRUE ? POWER_SUPPLY_USB_OTG_ENABLE :
-					POWER_SUPPLY_USB_OTG_DISABLE));
+		fusb_set_usb_prop(usb_psy, POWER_SUPPLY_PROP_USB_OTG,
+				  blnEnable == TRUE);
+		power_supply_put(usb_psy);
 	}
 }
 FSC_BOOL platform_has_big_switch(void)

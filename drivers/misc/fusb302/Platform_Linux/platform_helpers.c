@@ -1,4 +1,5 @@
 #include <linux/kernel.h>
+#include <linux/module.h>	// module_param
 #include <linux/stat.h>		// File permission masks
 #include <linux/types.h>	// Kernel datatypes
 #include <linux/i2c.h>		// I2C access, mutex
@@ -4897,7 +4898,7 @@ static ssize_t _fusb_Sysfs_Reinitialize_fusb302(struct device *dev,
 }
 
 // Define our device attributes to export them to sysfs
-static DEVICE_ATTR(fusb30x_hostcomm, S_IRWXU | S_IRWXG | S_IROTH,
+static DEVICE_ATTR(fusb30x_hostcomm, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH,
 		   _fusb_Sysfs_Hostcomm_show, _fusb_Sysfs_Hostcomm_store);
 static DEVICE_ATTR(pd_state_log, S_IRUSR | S_IRGRP | S_IROTH,
 		   _fusb_Sysfs_PDStateLog_show, NULL);
@@ -5069,7 +5070,7 @@ static ssize_t fusb302_enable_vconn(struct device *dev,
 		return -EINVAL;
 	}
 
-	if (!strnicmp(buf, "1", 1))
+	if (!strncasecmp(buf, "1", 1))
 		enable = true;
 
 	if (fusb302_cc == CC1) {

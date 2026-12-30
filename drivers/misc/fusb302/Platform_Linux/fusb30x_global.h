@@ -80,7 +80,18 @@ struct fusb30x_chip		// Contains data required by this driver
 
 extern struct fusb30x_chip *g_chip;
 /* Variable to indicate switch state for SS lines */
-extern struct power_supply usbc_psy;
+/*
+ * 4.19 has no USB-C types: keep what the 3.18 charger tested, SINK or AUDIO
+ * as one value (UFP) and SRC as another (DFP).
+ */
+#define POWER_SUPPLY_TYPE_USBC             POWER_SUPPLY_TYPE_USB_TYPE_C
+#define POWER_SUPPLY_TYPE_USBC_SINK        POWER_SUPPLY_TYPE_UFP
+#define POWER_SUPPLY_TYPE_USBC_AUDIO       POWER_SUPPLY_TYPE_UFP
+#define POWER_SUPPLY_TYPE_USBC_SRC         POWER_SUPPLY_TYPE_DFP
+#define POWER_SUPPLY_TYPE_USBC_DBG         POWER_SUPPLY_TYPE_USB_TYPE_C
+#define POWER_SUPPLY_TYPE_USBC_UNSUPP      POWER_SUPPLY_TYPE_USB_TYPE_C
+extern struct power_supply_desc usbc_psy;
+extern struct power_supply *usbc_psy_dev;
 extern int fusb_power_supply_set_property(struct power_supply *psy,
 		enum power_supply_property prop,
 		const union power_supply_propval *val);
