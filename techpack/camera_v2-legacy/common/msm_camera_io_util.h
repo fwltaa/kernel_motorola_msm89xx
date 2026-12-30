@@ -25,6 +25,15 @@
 #define NO_SET_RATE -1
 #define INIT_RATE -2
 
+static inline void msm_camera_get_realtime(struct timeval *tv)
+{
+	struct timespec64 ts;
+
+	ktime_get_real_ts64(&ts);
+	tv->tv_sec = ts.tv_sec;
+	tv->tv_usec = ts.tv_nsec / NSEC_PER_USEC;
+}
+
 struct msm_gpio_set_tbl {
 	unsigned gpio;
 	unsigned long flags;

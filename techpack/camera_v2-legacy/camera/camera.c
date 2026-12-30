@@ -106,58 +106,53 @@ static int camera_v4l2_querycap(struct file *filep, void *fh,
 
 	rc = camera_check_event_status(&event);
 
-	cap->device_caps = V4L2_CAP_STREAMING |
-			V4L2_CAP_VIDEO_OUTPUT | V4L2_CAP_VIDEO_CAPTURE;
-	cap->capabilities = cap->device_caps | V4L2_CAP_DEVICE_CAPS;
-
 	return rc;
 }
 
-static int camera_v4l2_s_crop(struct file *filep, void *fh,
-	const struct v4l2_crop *crop)
+static int camera_v4l2_s_selection(struct file *filep, void *fh,
+	struct v4l2_selection *sel)
 {
 	int rc = 0;
 	struct v4l2_event event;
 
-	if (msm_is_daemon_present() == false)
+	if (sel->type != V4L2_BUF_TYPE_VIDEO_CAPTURE ||
+	    sel->target != V4L2_SEL_TGT_CROP)
+		return -EINVAL;
+
+	if (!msm_is_daemon_present())
 		return 0;
 
-	if (crop->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
+	camera_pack_event(filep, MSM_CAMERA_SET_PARM,
+		MSM_CAMERA_PRIV_S_CROP, -1, &event);
 
-		camera_pack_event(filep, MSM_CAMERA_SET_PARM,
-			MSM_CAMERA_PRIV_S_CROP, -1, &event);
+	rc = legacy_msm_post_event(&event, MSM_POST_EVT_TIMEOUT);
+	if (rc < 0)
+		return rc;
 
-		rc = legacy_msm_post_event(&event, MSM_POST_EVT_TIMEOUT);
-		if (rc < 0)
-			return rc;
-
-		rc = camera_check_event_status(&event);
-	}
-
-	return rc;
+	return camera_check_event_status(&event);
 }
 
-static int camera_v4l2_g_crop(struct file *filep, void *fh,
-	struct v4l2_crop *crop)
+static int camera_v4l2_g_selection(struct file *filep, void *fh,
+	struct v4l2_selection *sel)
 {
 	int rc = 0;
 	struct v4l2_event event;
 
-	if (msm_is_daemon_present() == false)
+	if (sel->type != V4L2_BUF_TYPE_VIDEO_CAPTURE ||
+	    sel->target != V4L2_SEL_TGT_CROP)
+		return -EINVAL;
+
+	if (!msm_is_daemon_present())
 		return 0;
 
-	if (crop->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
-		camera_pack_event(filep, MSM_CAMERA_GET_PARM,
-			MSM_CAMERA_PRIV_G_CROP, -1, &event);
+	camera_pack_event(filep, MSM_CAMERA_GET_PARM,
+		MSM_CAMERA_PRIV_G_CROP, -1, &event);
 
-		rc = legacy_msm_post_event(&event, MSM_POST_EVT_TIMEOUT);
-		if (rc < 0)
-			return rc;
+	rc = legacy_msm_post_event(&event, MSM_POST_EVT_TIMEOUT);
+	if (rc < 0)
+		return rc;
 
-		rc = camera_check_event_status(&event);
-	}
-
-	return rc;
+	return camera_check_event_status(&event);
 }
 
 static int camera_v4l2_queryctrl(struct file *filep, void *fh,
@@ -266,7 +261,7 @@ static int camera_v4l2_qbuf(struct file *filep, void *fh,
 	if (WARN_ON(!session))
 		return -EIO;
 	mutex_lock(&sp->lock);
-	ret = vb2_qbuf(&sp->vb2_q, pb);
+	ret = vb2_qbuf(&sp->vb2_q, NULL, pb);
 	mutex_unlock(&sp->lock);
 	return ret;
 }
@@ -526,8 +521,8 @@ static long camera_v4l2_vidioc_private_ioctl(struct file *filep, void *fh,
 
 static const struct v4l2_ioctl_ops camera_v4l2_ioctl_ops = {
 	.vidioc_querycap = camera_v4l2_querycap,
-	.vidioc_s_crop = camera_v4l2_s_crop,
-	.vidioc_g_crop = camera_v4l2_g_crop,
+	.vidioc_s_selection = camera_v4l2_s_selection,
+	.vidioc_g_selection = camera_v4l2_g_selection,
 	.vidioc_queryctrl = camera_v4l2_queryctrl,
 	.vidioc_g_ctrl = camera_v4l2_g_ctrl,
 	.vidioc_s_ctrl = camera_v4l2_s_ctrl,
@@ -941,6 +936,8 @@ int legacy_camera_init_v4l2(struct device *dev, unsigned int *session)
 	pvdev->vdev->ioctl_ops = &camera_v4l2_ioctl_ops;
 	pvdev->vdev->minor     = -1;
 	pvdev->vdev->vfl_type  = VFL_TYPE_GRABBER;
+	pvdev->vdev->device_caps = V4L2_CAP_STREAMING |
+		V4L2_CAP_VIDEO_OUTPUT | V4L2_CAP_VIDEO_CAPTURE;
 	rc = video_register_device(pvdev->vdev,
 		VFL_TYPE_GRABBER, -1);
 	if (WARN_ON(rc < 0))

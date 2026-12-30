@@ -320,8 +320,10 @@ struct msm_camera_sensor_slave_info {
 	unsigned char  is_init_params_valid;
 	struct msm_sensor_init_params sensor_init_params;
 	enum msm_sensor_output_format_t output_format;
+#ifdef __KERNEL__
 #ifdef CONFIG_MSMB_CAMERA_2017
 	uint8_t bypass_video_node_creation;
+#endif
 #endif
 };
 
