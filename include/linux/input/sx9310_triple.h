@@ -255,6 +255,12 @@ static struct smtc_reg_data sx9310_i2c_reg_setup[] = {
 
 
 
+/* key codes of msm-3.18, only advertised by the input devices */
+#define KEY_CAP_CS0		0x270
+#define KEY_CAP_CS1		0x271
+#define KEY_CAP_CS2		0x272
+#define KEY_CAP_COMB		0x272
+
 static struct _buttonInfo psmtcButtons[] = {
 	{
 		.keycode = KEY_CAP_CS0,
