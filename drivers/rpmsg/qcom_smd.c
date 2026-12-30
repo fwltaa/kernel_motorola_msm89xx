@@ -1535,6 +1535,7 @@ EXPORT_SYMBOL(qcom_smd_unregister_edge);
 
 static int qcom_smd_probe(struct platform_device *pdev)
 {
+	struct qcom_smd_edge *edge;
 	struct device_node *node;
 	void *p;
 
@@ -1543,8 +1544,14 @@ static int qcom_smd_probe(struct platform_device *pdev)
 	if (PTR_ERR(p) == -EPROBE_DEFER)
 		return PTR_ERR(p);
 
-	for_each_available_child_of_node(pdev->dev.of_node, node)
-		qcom_smd_register_edge(&pdev->dev, node);
+	for_each_available_child_of_node(pdev->dev.of_node, node) {
+		edge = qcom_smd_register_edge(&pdev->dev, node);
+		if (IS_ERR(edge) || strcmp(edge->name, "rpm"))
+			continue;
+
+		flush_work(&edge->scan_work);
+		flush_work(&edge->state_work);
+	}
 
 	return 0;
 }
@@ -1590,7 +1597,7 @@ static int __init qcom_smd_init(void)
 {
 	return platform_driver_register(&qcom_smd_driver);
 }
-subsys_initcall(qcom_smd_init);
+postcore_initcall(qcom_smd_init);
 
 static void __exit qcom_smd_exit(void)
 {
