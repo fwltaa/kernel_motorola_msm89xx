@@ -51,18 +51,18 @@ struct bcl_context {
 	struct bcl_threshold vbat_high_thresh;
 	struct power_supply *psy;
 	struct delayed_work mitigate_work;
-	struct notifier_block cpufreq_nb;
 };
 
 static struct bcl_context *gbcl;
 static enum bcl_threshold_state bcl_vph_state, bcl_ibat_state, bcl_soc_state;
 /* written by the mitigation work only */
 static u32 bcl_hotplug_request, bcl_offlined;
-static u32 bcl_max_freq = UINT_MAX;
+static s32 bcl_max_freq = FREQ_QOS_MAX_DEFAULT_VALUE;
+static struct freq_qos_request bcl_qos_req[NR_CPUS];
 
 static void bcl_update_cpu_freq(void)
 {
-	u32 freq = UINT_MAX;
+	s32 freq = FREQ_QOS_MAX_DEFAULT_VALUE;
 	int cpu;
 
 	if (bcl_vph_state == BCL_LOW_THRESHOLD
@@ -74,11 +74,49 @@ static void bcl_update_cpu_freq(void)
 		return;
 	bcl_max_freq = freq;
 
-	get_online_cpus();
-	for_each_online_cpu(cpu)
-		if (gbcl->freq_mask & BIT(cpu))
-			cpufreq_update_policy(cpu);
-	put_online_cpus();
+	for_each_possible_cpu(cpu)
+		if (freq_qos_request_active(&bcl_qos_req[cpu]))
+			freq_qos_update_request(&bcl_qos_req[cpu], freq);
+}
+
+static void bcl_remove_freq_qos(void)
+{
+	int cpu;
+
+	for_each_possible_cpu(cpu)
+		if (freq_qos_request_active(&bcl_qos_req[cpu]))
+			freq_qos_remove_request(&bcl_qos_req[cpu]);
+}
+
+static int bcl_add_freq_qos(void)
+{
+	struct cpufreq_policy *policy;
+	int cpu, first, ret;
+
+	for_each_possible_cpu(cpu) {
+		if (!(gbcl->freq_mask & BIT(cpu)))
+			continue;
+
+		policy = cpufreq_cpu_get(cpu);
+		if (!policy) {
+			bcl_remove_freq_qos();
+			return -EPROBE_DEFER;
+		}
+
+		first = cpumask_first(policy->related_cpus);
+		ret = 0;
+		if (!freq_qos_request_active(&bcl_qos_req[first]))
+			ret = freq_qos_add_request(&policy->constraints,
+					&bcl_qos_req[first], FREQ_QOS_MAX,
+					FREQ_QOS_MAX_DEFAULT_VALUE);
+		cpufreq_cpu_put(policy);
+		if (ret < 0) {
+			bcl_remove_freq_qos();
+			return ret;
+		}
+	}
+
+	return 0;
 }
 
 static bool bcl_handle_hotplug(void)
@@ -146,17 +184,6 @@ static void bcl_mitigate_work(struct work_struct *work)
 static int bcl_cpu_prepare(unsigned int cpu)
 {
 	return (READ_ONCE(bcl_hotplug_request) & BIT(cpu)) ? -EBUSY : 0;
-}
-
-static int bcl_cpufreq_callback(struct notifier_block *nb,
-				unsigned long event, void *data)
-{
-	struct cpufreq_policy *policy = data;
-
-	if (event == CPUFREQ_ADJUST && (gbcl->freq_mask & BIT(policy->cpu)))
-		cpufreq_verify_within_limits(policy, 0, bcl_max_freq);
-
-	return NOTIFY_OK;
 }
 
 /* the fuel gauge is one of the suppliers of this supply */
@@ -376,22 +403,22 @@ static int bcl_probe(struct platform_device *pdev)
 	}
 	gbcl = bcl;
 
+	ret = bcl_add_freq_qos();
+	if (ret)
+		goto fail;
+
 	ret = cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN,
 					"power/bcl:prepare",
 					bcl_cpu_prepare, NULL);
-	if (ret < 0)
+	if (ret < 0) {
+		bcl_remove_freq_qos();
 		goto fail;
-	bcl->cpufreq_nb.notifier_call = bcl_cpufreq_callback;
-	ret = cpufreq_register_notifier(&bcl->cpufreq_nb,
-					CPUFREQ_POLICY_NOTIFIER);
-	if (ret)
-		goto fail;
+	}
 
 	bcl->psy = devm_power_supply_register(&pdev->dev, &bcl_psy_desc, &cfg);
 	if (IS_ERR(bcl->psy)) {
 		ret = PTR_ERR(bcl->psy);
-		cpufreq_unregister_notifier(&bcl->cpufreq_nb,
-					    CPUFREQ_POLICY_NOTIFIER);
+		bcl_remove_freq_qos();
 		goto fail;
 	}
 
