@@ -2174,6 +2174,15 @@ SND_SOC_DAILINK_DEF(msm8952_dai_59_cpus, COMP_CPU("msm-dai-q6-dev.8194"));
 SND_SOC_DAILINK_DEF(msm8952_dai_59_codecs, COMP_CODEC("msm-stub-codec.1", "msm-stub-rx"));
 SND_SOC_DAILINK_DEF(msm8952_dai_59_platforms, COMP_PLATFORM("msm-pcm-routing"));
 
+#ifdef CONFIG_SND_SOC_CS35L35
+#ifdef CONFIG_SND_CS35L35_I2C2
+SND_SOC_DAILINK_DEF(msm8952_cs35l35_codecs, COMP_CODEC("cs35l35.2-0040", "cs35l35-pcm"));
+#else
+SND_SOC_DAILINK_DEF(msm8952_cs35l35_codecs, COMP_CODEC("cs35l35.7-0040", "cs35l35-pcm"));
+#endif
+SND_SOC_DAILINK_DEF(msm8952_cs35l35_tx_platforms, COMP_PLATFORM("msm-pcm-hostless"));
+#endif
+
 static struct snd_soc_dai_link msm8952_dai[] = {
 	/* FrontEnd DAI Links */
 	{/* hw:x,0 */
@@ -3195,14 +3204,12 @@ static struct snd_soc_dai_link msm8952_dai[] = {
 	{
 		.name = LPASS_BE_QUIN_MI2S_TX,
 		.stream_name = "Quinary MI2S Capture",
-		.cpu_dai_name = "msm-dai-q6-mi2s.4",
-		.platform_name = "msm-pcm-hostless",
-		.codec_dai_name = "cs35l35-pcm",
-	#ifdef CONFIG_SND_CS35L35_I2C2
-		.codec_name = "cs35l35.2-0040",
-	#else
-		.codec_name = "cs35l35.7-0040",
-	#endif
+		.cpus = msm8952_dai_57_cpus,
+		.num_cpus = ARRAY_SIZE(msm8952_dai_57_cpus),
+		.codecs = msm8952_cs35l35_codecs,
+		.num_codecs = ARRAY_SIZE(msm8952_cs35l35_codecs),
+		.platforms = msm8952_cs35l35_tx_platforms,
+		.num_platforms = ARRAY_SIZE(msm8952_cs35l35_tx_platforms),
 		.no_pcm = 1,
 		.dpcm_capture = 1,
 		.id = MSM_BACKEND_DAI_QUINARY_MI2S_TX,
@@ -3296,14 +3303,12 @@ static struct snd_soc_dai_link msm8952_quin_dai_link[] = {
 	{
 		.name = LPASS_BE_QUIN_MI2S_RX,
 		.stream_name = "Quinary MI2S Playback",
-		.cpu_dai_name = "msm-dai-q6-mi2s.4",
-		.platform_name = "msm-pcm-routing",
-	#ifdef CONFIG_SND_CS35L35_I2C2
-		.codec_name = "cs35l35.2-0040",
-	#else
-		.codec_name = "cs35l35.7-0040",
-	#endif
-		.codec_dai_name = "cs35l35-pcm",
+		.cpus = msm8952_quin_dai_link_0_cpus,
+		.num_cpus = ARRAY_SIZE(msm8952_quin_dai_link_0_cpus),
+		.codecs = msm8952_cs35l35_codecs,
+		.num_codecs = ARRAY_SIZE(msm8952_cs35l35_codecs),
+		.platforms = msm8952_quin_dai_link_0_platforms,
+		.num_platforms = ARRAY_SIZE(msm8952_quin_dai_link_0_platforms),
 		.init = cs35l35_dai_init,
 		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
 			SND_SOC_DAIFMT_CBS_CFS,
