@@ -17,9 +17,12 @@
 #include <linux/regmap.h>
 #include <linux/slab.h>
 #include <dt-bindings/interconnect/qcom,msm8953.h>
+#include <soc/qcom/rpm-smd.h>
 
 #include "icc-rpm.h"
 #include "smd-rpm.h"
+
+#define RPM_KEY_BW	0x00007762
 
 static LIST_HEAD(qnoc_probe_list);
 static DEFINE_MUTEX(probe_list_lock);
@@ -535,15 +538,20 @@ static int msm8953_get_bw(struct icc_node *node, u32 *avg, u32 *peak)
 
 static int msm8953_rpm_send_req(struct device *dev, u32 type, int rpm_id, u64 bw)
 {
+	struct msm_rpm_kvp kvp = {
+		.key = RPM_KEY_BW,
+		.length = sizeof(bw),
+		.data = (u8 *)&bw,
+	};
 	int ret;
 
 	if (rpm_id < 0)
 		return 0;
 
-	ret = qcom_icc_rpm_smd_send(QCOM_SMD_RPM_ACTIVE_STATE,
-			type, rpm_id, bw);
+	ret = msm_rpm_send_message(MSM_RPM_CTX_ACTIVE_SET, type, rpm_id,
+			&kvp, 1);
 	if (ret)
-		dev_err(dev, "qcom_icc_rpm_smd_send (%s) rpm_id=%d error %d\n",
+		dev_err(dev, "msm_rpm_send_message (%s) rpm_id=%d error %d\n",
 				type == RPM_BUS_MASTER_REQ ? "master" : "slave", rpm_id, ret);
 	return ret;
 }
