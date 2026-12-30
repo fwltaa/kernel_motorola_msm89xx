@@ -1,0 +1,45 @@
+name: Umbra kernel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: sKernelSU
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up sKernelSU
+        shell: bash
+        run: curl -LSs "https://raw.githubusercontent.com/doubledashdot/sKernelSU/master/kernel/setup.sh" | bash -s master
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev zip cpio \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Cache clang-r596125
+        uses: actions/cache@v4
+        with:
+          path: tc
+          key: clang-r596125-16.0
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanders-5.4-ksu
+          path: |
+            out/*-sanders-*.zip
+            out/dt.img
+            out/arch/arm64/boot/Image.gz
+          if-no-files-found: error
