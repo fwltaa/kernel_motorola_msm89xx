@@ -1619,6 +1619,7 @@ static int qcom_smd_rpm_probe(struct rpmsg_device *rpdev)
 	init_completion(&rpm->ack);
 
 skip_init:
+	probe_status = 0;
 	probe_status = of_platform_populate(p, NULL, NULL, &rpdev->dev);
 
 	if (standalone)
