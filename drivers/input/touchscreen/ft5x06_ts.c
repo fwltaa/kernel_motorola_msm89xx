@@ -1428,7 +1428,7 @@ static int fb_notifier_callback(struct notifier_block *self,
 	if (evdata && evdata->data && ft5x06_data && ft5x06_data->client) {
 		blank = evdata->data;
 		if (ft5x06_data->pdata->resume_in_workqueue) {
-			if (event == FB_EARLY_EVENT_BLANK &&
+			if (event == FB_EVENT_BLANK &&
 						 *blank == FB_BLANK_UNBLANK)
 				schedule_work(&ft5x06_data->fb_notify_work);
 			else if (event == FB_EVENT_BLANK &&
