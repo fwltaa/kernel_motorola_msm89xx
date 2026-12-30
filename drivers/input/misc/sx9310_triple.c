@@ -709,7 +709,8 @@ static ssize_t capsense_reset_store(struct class *class,
 	return count;
 }
 
-static CLASS_ATTR(reset, 0660, capsense_reset_show, capsense_reset_store);
+static struct class_attribute class_attr_reset =
+	__ATTR(reset, 0660, capsense_reset_show, capsense_reset_store);
 
 static ssize_t capsense_enable_show(struct class *class,
 		struct class_attribute *attr,
@@ -802,7 +803,8 @@ static int capsensor_set_enable(struct sensors_classdev *sensors_cdev,
 }
 #endif
 
-static CLASS_ATTR(enable, 0660, capsense_enable_show, capsense_enable_store);
+static struct class_attribute class_attr_enable =
+	__ATTR(enable, 0660, capsense_enable_show, capsense_enable_store);
 
 static ssize_t reg_dump_show(struct class *class,
 		struct class_attribute *attr,
@@ -1010,7 +1012,8 @@ static ssize_t reg_dump_store(struct class *class,
 	return count;
 }
 
-static CLASS_ATTR(reg, 0660, reg_dump_show, reg_dump_store);
+static struct class_attribute class_attr_reg =
+	__ATTR(reg, 0660, reg_dump_show, reg_dump_store);
 
 static void ps_notify_callback_work(struct work_struct *work)
 {
@@ -1050,11 +1053,11 @@ static int ps_get_state(struct power_supply *psy, bool *present)
 	retval = power_supply_get_property(psy, POWER_SUPPLY_PROP_PRESENT,
 			&pval);
 	if (retval) {
-		LOG_ERR("%s psy get property failed\n", psy->name);
+		LOG_ERR("%s psy get property failed\n", psy->desc->name);
 		return retval;
 	}
 	*present = (pval.intval) ? true : false;
-	LOG_INFO("%s is %s\n", psy->name,
+	LOG_INFO("%s is %s\n", psy->desc->name,
 			(*present) ? "present" : "not present");
 	return 0;
 }
@@ -1067,9 +1070,10 @@ static int ps_notify_callback(struct notifier_block *self,
 	bool present;
 	int retval;
 
-	if ((event == PSY_EVENT_PROP_ADDED || event == PSY_EVENT_PROP_CHANGED)
-			&& psy && psy->get_property && psy->name &&
-			!strncmp(psy->name, "usb", sizeof("usb"))) {
+	if (event == PSY_EVENT_PROP_CHANGED
+			&& psy && psy->desc && psy->desc->get_property &&
+			psy->desc->name &&
+			!strncmp(psy->desc->name, "usb", sizeof("usb"))) {
 		LOG_INFO("ps notification: event = %lu\n", event);
 		retval = ps_get_state(psy, &present);
 		if (retval) {
@@ -1162,7 +1166,7 @@ static int sx9310_probe(struct i2c_client *client,
 	if (sx9310_detect(client) == 0)
 		return -ENODEV;
 
-	pplatData = kzalloc(sizeof(pplatData), GFP_KERNEL);
+	pplatData = kzalloc(sizeof(*pplatData), GFP_KERNEL);
 	sx9310_platform_data_of_init(client, pplatData);
 	client->dev.platform_data = pplatData;
 
@@ -1378,6 +1382,7 @@ static int sx9310_probe(struct i2c_client *client,
 					ret);
 				goto free_ps_notifier;
 			}
+			power_supply_put(psy);
 		}
 
 #if defined(CONFIG_FB)
@@ -1465,22 +1470,24 @@ static int sx9310_remove(struct i2c_client *client)
 #if defined(USE_KERNEL_SUSPEND)
 /*====================================================*/
 /***** Kernel Suspend *****/
-static int sx9310_suspend(struct i2c_client *client, pm_message_t mesg)
+static int sx9310_suspend(struct device *dev)
 {
-	psx93XX_t this = i2c_get_clientdata(client);
+	psx93XX_t this = dev_get_drvdata(dev);
 
 	sx93XX_suspend(this);
 	return 0;
 }
 /***** Kernel Resume *****/
-static int sx9310_resume(struct i2c_client *client)
+static int sx9310_resume(struct device *dev)
 {
-	psx93XX_t this = i2c_get_clientdata(client);
+	psx93XX_t this = dev_get_drvdata(dev);
 
 	sx93XX_resume(this);
 	return 0;
 }
 /*====================================================*/
+
+static SIMPLE_DEV_PM_OPS(sx9310_pm_ops, sx9310_suspend, sx9310_resume);
 #endif
 
 #ifdef CONFIG_OF
@@ -1500,15 +1507,14 @@ MODULE_DEVICE_TABLE(i2c, sx9310_idtable);
 static struct i2c_driver sx9310_driver = {
 	.driver = {
 		.owner  = THIS_MODULE,
-		.name   = DRIVER_NAME
+		.name   = DRIVER_NAME,
+#if defined(USE_KERNEL_SUSPEND)
+		.pm	= &sx9310_pm_ops,
+#endif
 	},
 	.id_table = sx9310_idtable,
 	.probe	  = sx9310_probe,
 	.remove	  = sx9310_remove,
-#if defined(USE_KERNEL_SUSPEND)
-	.suspend  = sx9310_suspend,
-	.resume   = sx9310_resume,
-#endif
 };
 static int __init sx9310_init(void)
 {
