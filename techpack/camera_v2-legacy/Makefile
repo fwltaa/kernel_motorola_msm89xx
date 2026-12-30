@@ -19,9 +19,10 @@ USERINCLUDE     += \
 
 # Use LINUXINCLUDE when you must reference the include/ directory.
 # Needed to be compatible with the O= option
-LINUXINCLUDE    += \
+LINUXINCLUDE    := \
                 -I$(srctree)/techpack/camera_v2-legacy/include \
-                -I$(srctree)/techpack/camera_v2-legacy/include/uapi
+                -I$(srctree)/techpack/camera_v2-legacy/include/uapi \
+                $(LINUXINCLUDE)
 
 obj-$(CONFIG_MSMB_CAMERA) += common/
 obj-$(CONFIG_MSMB_CAMERA) += msm.o
