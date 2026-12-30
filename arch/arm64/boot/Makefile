@@ -21,7 +21,7 @@ OBJCOPYFLAGS_Image :=-O binary -R .note -R .note.gnu.build-id -R .comment -S
 targets := Image Image.bz2 Image.gz Image.lz4 Image.lzma Image.lzo
 
 # Image.gz-dtb rebuilds the DTBs from here: keep the padding for the bootloader
-ifeq ($(CONFIG_MACH_MOTOROLA_SANDERS),y)
+ifneq ($(CONFIG_MACH_MOTOROLA_SANDERS)$(CONFIG_MACH_MOTOROLA_DEEN),)
 DTC_FLAGS += -p 1024
 endif
 

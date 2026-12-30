@@ -3,3 +3,9 @@ source "techpack/camera-legacy-n/Kconfig"
 
 config MACH_MOTOROLA_SANDERS
 	bool "Motorola Moto G5S Plus (sanders)"
+
+config MACH_MOTOROLA_DEEN
+	bool "Motorola One (deen)"
+	depends on !MACH_MOTOROLA_SANDERS
+	help
+	  Build the device trees of the Motorola One.
