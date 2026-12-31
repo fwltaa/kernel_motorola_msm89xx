@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vladimir Lypak <vladimir.lypak@gmail.com>
 Date: Sat, 1 Jan 2022 13:55:46 +0100
-Subject: [PATCH 08/15] arm64: dts: qcom: Add MSM8953+PM8953 device tree
+Subject: [PATCH 08/17] arm64: dts: qcom: Add MSM8953+PM8953 device tree
 
 ---
  arch/arm64/boot/dts/qcom/msm8953-pm8953.dtsi | 50 ++++++++++++++++++++

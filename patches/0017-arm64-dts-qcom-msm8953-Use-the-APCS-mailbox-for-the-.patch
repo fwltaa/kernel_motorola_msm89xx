@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fwlta <monkeyfwlta@protonmail.com>
+Date: Thu, 31 Dec 2026 12:29:08 -0300
+Subject: [PATCH 17/17] arm64: dts: qcom: msm8953: Use the APCS mailbox for the
+ RPM edge
+
+---
+ arch/arm64/boot/dts/qcom/msm8953.dtsi | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8953.dtsi b/arch/arm64/boot/dts/qcom/msm8953.dtsi
+index 737504603..23b70e46d 100644
+--- a/arch/arm64/boot/dts/qcom/msm8953.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8953.dtsi
+@@ -295,7 +295,7 @@ smd {
+ 
+ 		rpm {
+ 			interrupts = <GIC_SPI 168 IRQ_TYPE_EDGE_RISING>;
+-			qcom,ipc = <&apcs 8 0>;
++			mboxes = <&apcs 0>;
+ 			qcom,smd-edge = <15>;
+ 
+ 			rpm_requests: rpm_requests {
+-- 
+2.56.1
+
