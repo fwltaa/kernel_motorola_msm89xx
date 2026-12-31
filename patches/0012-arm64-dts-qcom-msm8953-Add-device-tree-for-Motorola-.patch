@@ -1,0 +1,268 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Sireesh Kodali <sireeshkodali1@gmail.com>
+Date: Thu, 31 Dec 2026 11:45:11 -0300
+Subject: [PATCH 12/15] arm64: dts: qcom: msm8953: Add device tree for Motorola
+ G5S Plus
+
+---
+ arch/arm64/boot/dts/qcom/Makefile             |   1 +
+ .../dts/qcom/msm8953-motorola-sanders.dts     | 235 ++++++++++++++++++
+ 2 files changed, 236 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/qcom/msm8953-motorola-sanders.dts
+
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index 70516508b..3d11548c8 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -2,6 +2,7 @@
+ dtb-$(CONFIG_ARCH_QCOM)	+= apq8016-sbc.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= apq8094-sony-xperia-kitakami-karin_windy.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= apq8096-db820c.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= msm8953-motorola-sanders.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= apq8096-ifc6640.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= ipq6018-cp01-c1.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= ipq8074-hk01.dtb
+diff --git a/arch/arm64/boot/dts/qcom/msm8953-motorola-sanders.dts b/arch/arm64/boot/dts/qcom/msm8953-motorola-sanders.dts
+new file mode 100644
+index 000000000..af768ab9f
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/msm8953-motorola-sanders.dts
+@@ -0,0 +1,235 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * Copyright (c) 2022, Sireesh Kodali
++ */
++/dts-v1/;
++
++#include "msm8953-pm8953.dtsi"
++#include "pmi8950.dtsi"
++
++/ {
++	model = "Motorola Moto G5S Plus";
++	compatible = "motorola,sanders", "qcom,msm8953";
++	chassis-type = "handset";
++	qcom,msm-id = <293 0>;
++	qcom,board-id = <0x4b 0x8100>, <0x4b 0x8200>,
++			<0x4b 0x8300>, <0x4b 0x83b0>,
++			<0x4b 0x8400>, <0x4c 0x8400>;
++
++	aliases {
++		mmc0 = &sdhc_1;
++		mmc1 = &sdhc_2;
++	};
++
++	chosen {
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		framebuffer@90001000 {
++			compatible = "simple-framebuffer";
++			reg = <0 0x90001000 0 (1080 * 1920 * 3)>;
++
++			width = <1080>;
++			height = <1920>;
++			stride = <(1080 * 3)>;
++			format = "r8g8b8";
++
++			power-domains = <&gcc MDSS_GDSC>;
++
++			clocks = <&gcc GCC_MDSS_AHB_CLK>,
++				 <&gcc GCC_MDSS_AXI_CLK>,
++				 <&gcc GCC_MDSS_VSYNC_CLK>,
++				 <&gcc GCC_MDSS_MDP_CLK>,
++				 <&gcc GCC_MDSS_BYTE0_CLK>,
++				 <&gcc GCC_MDSS_PCLK0_CLK>,
++				 <&gcc GCC_MDSS_ESC0_CLK>;
++		};
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys";
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&gpio_key_default>;
++
++		volume-up {
++			label = "Volume Up";
++			gpios = <&tlmm 85 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_VOLUMEUP>;
++			debounce-interval = <15>;
++		};
++	};
++
++	reserved-memory {
++		qseecom_mem: qseecom@84300000 {
++			reg = <0x0 0x84300000 0x0 0x2000000>;
++			no-map;
++		};
++
++		reserved@eefe4000 {
++			reg = <0x0 0xeefe4000 0x0 0x1c000>;
++			no-map;
++		};
++
++		ramoops@ef000000 {
++			compatible = "ramoops";
++			reg = <0x0 0xef000000 0x0 0x80000>;
++			console-size = <0x40000>;
++			ftrace-size = <0>;
++			record-size = <0x3f800>;
++			pmsg-size = <0x800>;
++		};
++	};
++
++	vph_pwr: vph-pwr-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "vph_pwr";
++		regulator-always-on;
++		regulator-boot-on;
++	};
++};
++
++&hsusb_phy {
++	status = "okay";
++};
++
++&pm8953_resin {
++	linux,code = <KEY_VOLUMEDOWN>;
++	status = "okay";
++};
++
++&pm8953_s1 {
++	regulator-min-microvolt = <863000>;
++	regulator-max-microvolt = <1152000>;
++};
++
++&pm8953_s3 {
++	regulator-min-microvolt = <1224000>;
++	regulator-max-microvolt = <1224000>;
++};
++
++&pm8953_s4 {
++	regulator-min-microvolt = <1896000>;
++	regulator-max-microvolt = <2048000>;
++};
++
++&pm8953_l1 {
++	regulator-min-microvolt = <1000000>;
++	regulator-max-microvolt = <1100000>;
++};
++
++&pm8953_l2 {
++	regulator-min-microvolt = <1200000>;
++	regulator-max-microvolt = <1200000>;
++};
++
++&pm8953_l3 {
++	regulator-min-microvolt = <925000>;
++	regulator-max-microvolt = <925000>;
++	regulator-allow-set-load;
++};
++
++&pm8953_l5 {
++	regulator-min-microvolt = <1800000>;
++	regulator-max-microvolt = <1800000>;
++};
++
++&pm8953_l6 {
++	regulator-min-microvolt = <1800000>;
++	regulator-max-microvolt = <1800000>;
++	regulator-always-on;
++};
++
++&pm8953_l7 {
++	regulator-min-microvolt = <1800000>;
++	regulator-max-microvolt = <1900000>;
++};
++
++&pm8953_l8 {
++	regulator-min-microvolt = <2900000>;
++	regulator-max-microvolt = <2900000>;
++};
++
++&pm8953_l9 {
++	regulator-min-microvolt = <3000000>;
++	regulator-max-microvolt = <3300000>;
++};
++
++&pm8953_l10 {
++	regulator-min-microvolt = <2850000>;
++	regulator-max-microvolt = <2850000>;
++	regulator-always-on;
++};
++
++&pm8953_l11 {
++	regulator-min-microvolt = <2800000>;
++	regulator-max-microvolt = <3000000>;
++};
++
++&pm8953_l12 {
++	regulator-min-microvolt = <1800000>;
++	regulator-max-microvolt = <3000000>;
++};
++
++&pm8953_l13 {
++	regulator-min-microvolt = <3075000>;
++	regulator-max-microvolt = <3125000>;
++};
++
++&pm8953_l15 {
++	regulator-min-microvolt = <1800000>;
++	regulator-max-microvolt = <1800000>;
++};
++
++&pm8953_l16 {
++	regulator-min-microvolt = <1800000>;
++	regulator-max-microvolt = <1800000>;
++};
++
++&pm8953_l17 {
++	regulator-min-microvolt = <2800000>;
++	regulator-max-microvolt = <3000000>;
++};
++
++&pm8953_l19 {
++	regulator-min-microvolt = <1200000>;
++	regulator-max-microvolt = <1350000>;
++};
++
++&pm8953_l22 {
++	regulator-always-on;
++	regulator-min-microvolt = <2800000>;
++	regulator-max-microvolt = <2850000>;
++};
++
++&pm8953_l23 {
++	regulator-min-microvolt = <1200000>;
++	regulator-max-microvolt = <1200000>;
++};
++
++&sdhc_1 {
++	status = "okay";
++};
++
++&sdhc_2 {
++	cd-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
++
++	pinctrl-names = "default", "sleep";
++	pinctrl-0 = <&sdc2_clk_on &sdc2_cmd_on &sdc2_data_on &sdc2_cd_on>;
++	pinctrl-1 = <&sdc2_clk_off &sdc2_cmd_off &sdc2_data_off &sdc2_cd_off>;
++
++	status = "okay";
++};
++
++&tlmm {
++	gpio-reserved-ranges = <1 2>, <96 4>, <111 1>, <126 1>;
++};
++
++&usb3 {
++	status = "okay";
++};
++
++&usb3_dwc3 {
++	dr_mode = "peripheral";
++};
+-- 
+2.56.1
+

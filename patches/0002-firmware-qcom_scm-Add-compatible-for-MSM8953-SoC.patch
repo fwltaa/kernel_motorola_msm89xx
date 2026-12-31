@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vladimir Lypak <junak.pub@gmail.com>
+Date: Tue, 10 Aug 2021 16:44:48 +0000
+Subject: [PATCH 02/15] firmware: qcom_scm: Add compatible for MSM8953 SoC
+
+---
+ drivers/firmware/qcom_scm.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/firmware/qcom_scm.c b/drivers/firmware/qcom_scm.c
+index fe426222a..b5f9e2376 100644
+--- a/drivers/firmware/qcom_scm.c
++++ b/drivers/firmware/qcom_scm.c
+@@ -3605,6 +3605,10 @@ static const struct of_device_id qcom_scm_dt_match[] = {
+ 							     SCM_HAS_IFACE_CLK |
+ 							     SCM_HAS_BUS_CLK)
+ 	},
++	{ .compatible = "qcom,scm-msm8953", .data = (void *)(SCM_HAS_CORE_CLK |
++							     SCM_HAS_IFACE_CLK |
++							     SCM_HAS_BUS_CLK)
++	},
+ 	{ .compatible = "qcom,scm-msm8974", .data = (void *)(SCM_HAS_CORE_CLK |
+ 							     SCM_HAS_IFACE_CLK |
+ 							     SCM_HAS_BUS_CLK)
+-- 
+2.56.1
+

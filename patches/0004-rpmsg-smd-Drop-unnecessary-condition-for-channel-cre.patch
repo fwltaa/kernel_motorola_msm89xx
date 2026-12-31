@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vladimir Lypak <vladimir.lypak@gmail.com>
+Date: Fri, 4 Jun 2021 08:34:38 +0000
+Subject: [PATCH 04/15] rpmsg: smd: Drop unnecessary condition for channel
+ creation
+
+---
+ drivers/rpmsg/qcom_smd.c | 8 +-------
+ 1 file changed, 1 insertion(+), 7 deletions(-)
+
+diff --git a/drivers/rpmsg/qcom_smd.c b/drivers/rpmsg/qcom_smd.c
+index ae972d4af..68db8f892 100644
+--- a/drivers/rpmsg/qcom_smd.c
++++ b/drivers/rpmsg/qcom_smd.c
+@@ -1280,19 +1280,13 @@ static void qcom_channel_state_worker(struct work_struct *work)
+ 	unsigned long flags;
+ 
+ 	/*
+-	 * Register a device for any closed channel where the remote processor
+-	 * is showing interest in opening the channel.
++	 * Register a device for any closed channel.
+ 	 */
+ 	spin_lock_irqsave(&edge->channels_lock, flags);
+ 	list_for_each_entry(channel, &edge->channels, list) {
+ 		if (channel->state != SMD_CHANNEL_CLOSED)
+ 			continue;
+ 
+-		remote_state = GET_RX_CHANNEL_INFO(channel, state);
+-		if (remote_state != SMD_CHANNEL_OPENING &&
+-		    remote_state != SMD_CHANNEL_OPENED)
+-			continue;
+-
+ 		if (channel->registered)
+ 			continue;
+ 
+-- 
+2.56.1
+

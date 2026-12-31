@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vladimir Lypak <vladimir.lypak@gmail.com>
+Date: Wed, 25 Aug 2021 22:31:51 +0530
+Subject: [PATCH 10/15] soc: qcom: smd-rpm: Add compatible for MSM8953 SoC
+
+---
+ drivers/soc/qcom/smd-rpm.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/soc/qcom/smd-rpm.c b/drivers/soc/qcom/smd-rpm.c
+index d34609cf1..9f3f045fd 100644
+--- a/drivers/soc/qcom/smd-rpm.c
++++ b/drivers/soc/qcom/smd-rpm.c
+@@ -241,6 +241,7 @@ static const struct of_device_id qcom_smd_rpm_of_match[] = {
+ 	{ .compatible = "qcom,rpm-msm8226" },
+ 	{ .compatible = "qcom,rpm-msm8916" },
+ 	{ .compatible = "qcom,rpm-msm8936" },
++	{ .compatible = "qcom,rpm-msm8953" },
+ 	{ .compatible = "qcom,rpm-msm8974" },
+ 	{ .compatible = "qcom,rpm-msm8976" },
+ 	{ .compatible = "qcom,rpm-msm8994" },
+-- 
+2.56.1
+
