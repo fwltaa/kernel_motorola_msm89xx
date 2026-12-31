@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Sireesh Kodali <scarface@disroot.org>
 Date: Mon, 11 May 2020 21:45:41 +0530
-Subject: [PATCH 09/17] arm64: dts: qcom: Add pmi8950.dtsi
+Subject: [PATCH 09/18] arm64: dts: qcom: Add pmi8950.dtsi
 
 ---
  arch/arm64/boot/dts/qcom/pmi8950.dtsi | 247 ++++++++++++++++++++++++++

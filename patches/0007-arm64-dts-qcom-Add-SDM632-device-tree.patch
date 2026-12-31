@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vladimir Lypak <vladimir.lypak@gmail.com>
 Date: Sat, 1 Jan 2022 13:54:37 +0100
-Subject: [PATCH 07/17] arm64: dts: qcom: Add SDM632 device tree
+Subject: [PATCH 07/18] arm64: dts: qcom: Add SDM632 device tree
 
 ---
  arch/arm64/boot/dts/qcom/sdm632.dtsi | 125 +++++++++++++++++++++++++++

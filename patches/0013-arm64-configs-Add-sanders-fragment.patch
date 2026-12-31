@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: fwlta <monkeyfwlta@protonmail.com>
 Date: Thu, 31 Dec 2026 11:45:12 -0300
-Subject: [PATCH 13/17] arm64: configs: Add sanders fragment
+Subject: [PATCH 13/18] arm64: configs: Add sanders fragment
 
 ---
  arch/arm64/configs/vendor/sanders.config | 60 ++++++++++++++++++++++++

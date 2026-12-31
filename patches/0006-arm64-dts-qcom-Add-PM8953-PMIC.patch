@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vladimir Lypak <vladimir.lypak@gmail.com>
 Date: Sat, 1 Jan 2022 13:48:53 +0100
-Subject: [PATCH 06/17] arm64: dts: qcom: Add PM8953 PMIC
+Subject: [PATCH 06/18] arm64: dts: qcom: Add PM8953 PMIC
 
 ---
  arch/arm64/boot/dts/qcom/pm8953.dtsi | 90 ++++++++++++++++++++++++++++

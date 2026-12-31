@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vladimir Lypak <vladimir.lypak@gmail.com>
 Date: Wed, 25 Aug 2021 22:31:51 +0530
-Subject: [PATCH 10/17] soc: qcom: smd-rpm: Add compatible for MSM8953 SoC
+Subject: [PATCH 10/18] soc: qcom: smd-rpm: Add compatible for MSM8953 SoC
 
 ---
  drivers/soc/qcom/smd-rpm.c | 1 +

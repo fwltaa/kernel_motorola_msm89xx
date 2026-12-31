@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vladimir Lypak <vladimir.lypak@gmail.com>
 Date: Wed, 25 Aug 2021 22:32:32 +0530
-Subject: [PATCH 11/17] dt-bindings: power: rpmpd: Add MSM8953 to rpmpd binding
+Subject: [PATCH 11/18] dt-bindings: power: rpmpd: Add MSM8953 to rpmpd binding
 
 ---
  include/dt-bindings/power/qcom-rpmpd.h | 9 +++++++++
