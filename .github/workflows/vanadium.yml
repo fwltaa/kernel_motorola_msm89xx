@@ -1,23 +1,20 @@
 name: Vanadium kernel
 
 on:
-  workflow_dispatch:
-    inputs:
-      device:
-        type: choice
-        options:
-          - sanders
-          - deen
-      extra_config:
-        type: string
+  push:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: ${{ inputs.device }}
+    name: ${{ matrix.device }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {tag: deen17, device: deen, extra: ''}
 
     steps:
       - name: Check out
@@ -41,18 +38,20 @@ jobs:
 
       - name: Build
         env:
-          EXTRA_CONFIG: ${{ inputs.extra_config }}
-        run: ./build.sh ${{ inputs.device }}
+          EXTRA_CONFIG: ${{ matrix.extra }}
+          MAKEFLAGS: -k
+        run: ./build.sh ${{ matrix.device }}
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.device }}-5.4-ksu
+          name: ${{ matrix.tag }}
           path: |
-            out/*-${{ inputs.device }}-*.zip
+            out/*-${{ matrix.device }}-*.zip
             out/dt.img
             out/arch/arm64/boot/Image.gz
             out/arch/arm64/boot/Image.gz-dtb
             out/arch/arm64/boot/dts/vendor/qcom/*.dtb
             out/.config
           if-no-files-found: error
+
