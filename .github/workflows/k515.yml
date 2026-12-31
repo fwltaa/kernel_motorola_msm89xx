@@ -17,7 +17,7 @@ jobs:
           git clone -q --depth=1 https://gitlab.com/vanadium-oss/msm8953/moto/sanders/trees-5.15/msm-5.15.git k & 
           git clone -q --depth=1 -b 16.0 https://gitlab.com/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-r596125.git tc
           wait
-          git -C k rev-parse HEAD
+          git -C k fetch -q --depth=1 origin 1e80ed4462846d927b316d806524db80dff2270a && git -C k checkout -q FETCH_HEAD
           cd k && for p in ../patches/*.patch; do git apply "$p"; done
       - name: Build
         run: |
@@ -26,8 +26,9 @@ jobs:
           $M defconfig vendor/sanders.config
           for s in $(cat arch/arm64/configs/vendor/sanders.config | grep '=y'); do grep -qx "$s" out/.config || echo "NOT SET $s"; done
           $M qcom/msm8953-motorola-sanders.dtb
-          $M -k Image.gz
           cp out/.config config.txt
+          $M -k Image.gz
+          ls -l out/arch/arm64/boot
       - uses: actions/upload-artifact@v4
         if: always()
         with:
