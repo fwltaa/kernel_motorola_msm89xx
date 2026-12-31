@@ -1,0 +1,39 @@
+name: Vanadium 5.15
+on: push
+permissions:
+  contents: read
+jobs:
+  sanders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bc bison build-essential cpio flex libelf-dev libssl-dev python3 rsync
+      - name: Source and toolchain
+        run: |
+          git clone -q --depth=1 https://gitlab.com/vanadium-oss/msm8953/moto/sanders/trees-5.15/msm-5.15.git k & 
+          git clone -q --depth=1 -b 16.0 https://gitlab.com/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-r596125.git tc
+          wait
+          git -C k rev-parse HEAD
+          cd k && for p in ../patches/*.patch; do git apply "$p"; done
+      - name: Build
+        run: |
+          cd k && export PATH=$PWD/../tc/bin:$PATH
+          M="make -j$(nproc) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu-"
+          $M defconfig vendor/sanders.config
+          for s in $(cat arch/arm64/configs/vendor/sanders.config | grep '=y'); do grep -qx "$s" out/.config || echo "NOT SET $s"; done
+          $M qcom/msm8953-motorola-sanders.dtb
+          $M -k Image.gz
+          cp out/.config config.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sanders515
+          path: |
+            k/out/arch/arm64/boot/Image.gz
+            k/out/arch/arm64/boot/dts/qcom/msm8953-motorola-sanders.dtb
+            k/config.txt
+            k/out/System.map
