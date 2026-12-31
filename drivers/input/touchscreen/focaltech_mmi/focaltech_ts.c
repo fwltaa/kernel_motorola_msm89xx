@@ -3846,9 +3846,9 @@ gpio_config_err:
 			devm_pinctrl_put(data->ts_pinctrl);
 			data->ts_pinctrl = NULL;
 		} else {
-			err = pinctrl_select_state(data->ts_pinctrl,
+			retval = pinctrl_select_state(data->ts_pinctrl,
 					data->pinctrl_state_release);
-			if (err)
+			if (retval)
 				pr_err("failed to select relase pinctrl state\n");
 		}
 	}
@@ -3865,6 +3865,7 @@ regulator_en_err:
 	else
 		ft_power_init(data, false);
 	input_unregister_device(input_dev);
+	return err;
 input_register_device_err:
 	input_free_device(input_dev);
 	return err;
@@ -3940,7 +3941,6 @@ static int ft_ts_remove(struct i2c_client *client)
 		ft_power_init(data, false);
 
 	input_unregister_device(data->input_dev);
-	input_free_device(data->input_dev);
 	kobject_put(data->ts_info_kobj);
 	return 0;
 }
