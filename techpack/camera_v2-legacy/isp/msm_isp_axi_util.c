@@ -3928,7 +3928,7 @@ static void msm_isp_log_ping_pong_mismatch(struct vfe_device *vfe_dev,
 		ub = 0;
 		if (vfe_dev->hw_info->vfe_ops.axi_ops.ub_reg_offset &&
 			wm < vfe_dev->hw_info->axi_hw_info->num_wm)
-			ub = legacy_msm_camera_io_r(vfe_dev->vfe_base +
+			ub = msm_camera_io_r(vfe_dev->vfe_base +
 				vfe_dev->hw_info->vfe_ops.axi_ops.ub_reg_offset(
 					vfe_dev, wm));
 		pr_err("VFE%d plane=%u wm=%u width=%u height=%u stride=%u scanlines=%u offset=0x%x ub=0x%x\n",
