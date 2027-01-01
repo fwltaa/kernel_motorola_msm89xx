@@ -1,0 +1,63 @@
+name: Vanadium kernel
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: potter
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the builder
+        uses: actions/checkout@v4
+        with:
+          path: builder
+
+      - name: Check out the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: SHANDZIN/kernel_motorola_msm8953
+          ref: 4.19.325-motorola-common
+          path: kernel
+
+      - name: Set up sKernelSU
+        shell: bash
+        working-directory: kernel
+        run: |
+          curl -LSs "https://raw.githubusercontent.com/doubledashdot/sKernelSU/master/kernel/setup.sh" | bash -s master
+          sed -i '/^source "drivers\/kernelsu\/Kconfig"$/d' drivers/Kconfig
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev zip cpio \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Cache clang-r596125
+        uses: actions/cache@v4
+        with:
+          path: kernel/tc
+          key: clang-r596125-16.0
+
+      - name: Build
+        working-directory: kernel
+        env:
+          MAKEFLAGS: -k
+        run: |
+          cp ../builder/build.sh ci-build.sh
+          bash ci-build.sh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: potter17
+          path: |
+            kernel/out/*-potter-*.zip
+            kernel/out/dt.img
+            kernel/out/arch/arm64/boot/Image.gz
+            kernel/out/.config
+          if-no-files-found: error
